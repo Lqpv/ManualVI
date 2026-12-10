@@ -2,7 +2,7 @@
 # manual6.dll keeps in Larp\logs\manual6-hud.txt. Its style, colours, size and place: ManualVI.exe's gauge page
 # (%LOCALAPPDATA%\ManualVI\gauge.ini, read again while the game runs).
 # Shown only while driving. Closes itself when the game (larp, -GamePid) exits.
-# The game must run borderless / windowed: an exclusive full screen hides every other window.
+# Menu.cs draws the in-game menu (Home) from Larp\logs\manual6-menu.txt.
 # -Demo: made-up readings without the game. -Shot <png> -Style <name> -Theme <name>: a picture of a style.
 param(
     [string]$File = '',
@@ -14,7 +14,7 @@ param(
     [string]$Theme = 'purple'
 )
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -Path (Join-Path $PSScriptRoot 'Gauges.cs'), (Join-Path $PSScriptRoot 'Overlay.cs')
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -Path (Join-Path $PSScriptRoot 'Gauges.cs'), (Join-Path $PSScriptRoot 'Overlay.cs'), (Join-Path $PSScriptRoot 'Menu.cs')
 
 if ($Shot) {
     [Manual6.Overlay]::Shot($Style, $Theme, $Shot)

@@ -1,4 +1,4 @@
-// Manual 6 gauges: the settings (%LOCALAPPDATA%\ManualVI\gauge.ini), the readings and the drawing of each style.
+﻿// Manual 6 gauges: the settings (%LOCALAPPDATA%\ManualVI\gauge.ini), the readings and the drawing of each style.
 // Shared by the in-game display (Overlay.cs, through Gear-Overlay.ps1) and ManualVI.exe (its preview).
 // C# 5 (the compilers that come with Windows). Copyright (c) 2026 Lqpv, see LICENSE.
 
@@ -16,10 +16,18 @@ namespace Manual6
     {
         public static readonly string[] Styles = { "dual", "round", "digital", "sport", "minimal" };
         public static readonly string[] Themes = { "purple", "blue", "red", "green", "white", "gold" };
+        // Where on the screen: a corner or edge (br bottom right, bl, tr, tl, bc bottom centre, tc), or custom
+        // (X, Y: dragged on ManualVI.exe's gauge page).
+        public static readonly string[] Anchors = { "br", "bl", "tr", "tl", "bc", "tc" };
+        public static readonly string[] UnitNames = { "kmh", "mph" };
 
-        public string Style = "dual", Theme = "purple";
-        public float X = -1, Y = -1;      // the gauge's centre as a share of the screen; below zero: bottom right
+        public string Style = "dual", Theme = "purple", Anchor = "br", Units = "kmh";
+        public float X = -1, Y = -1;      // the gauge's centre as a share of the screen (Anchor custom)
         public float Size = 1, Opacity = 1;
+        // Small moves from the place, in steps of half a percent of the screen: right (+) / left, up (+) / down.
+        public int Dx, Dy;
+        public const float Nudge = 0.005f;
+        public bool Show = true;
 
         public static string FilePath
         {
@@ -35,6 +43,7 @@ namespace Manual6
         public static GaugeSettings Load()
         {
             var g = new GaugeSettings();
+            bool seenPlace = false, seenXY = false;
             try
             {
                 if (!File.Exists(FilePath)) return g;
@@ -43,13 +52,21 @@ namespace Manual6
                     int i = raw.IndexOf('=');
                     if (i < 0) continue;
                     string k = raw.Substring(0, i).Trim().ToLowerInvariant(), v = raw.Substring(i + 1).Trim();
+                    if (k == "place") seenPlace = true;
                     if (k == "style" && Array.IndexOf(Styles, v) >= 0) g.Style = v;
                     else if (k == "theme" && Array.IndexOf(Themes, v) >= 0) g.Theme = v;
-                    else if (k == "x") g.X = Num(v, -1);
-                    else if (k == "y") g.Y = Num(v, -1);
+                    else if (k == "x") { g.X = Num(v, -1); seenXY = true; }
+                    else if (k == "y") { g.Y = Num(v, -1); seenXY = true; }
+                    else if (k == "dx") g.Dx = (int)Math.Max(-80, Math.Min(80, Num(v, 0)));
+                    else if (k == "dy") g.Dy = (int)Math.Max(-80, Math.Min(80, Num(v, 0)));
                     else if (k == "size") g.Size = Math.Max(0.5f, Math.Min(1.6f, Num(v, 1)));
                     else if (k == "opacity") g.Opacity = Math.Max(0.3f, Math.Min(1f, Num(v, 1)));
+                    else if (k == "place" && (Array.IndexOf(Anchors, v) >= 0 || v == "custom")) g.Anchor = v;
+                    else if (k == "units" && Array.IndexOf(UnitNames, v) >= 0) g.Units = v;
+                    else if (k == "show") g.Show = v != "0";
                 }
+                // Files from before "place": a dragged gauge kept its X and Y.
+                if (!seenPlace && seenXY && g.X >= 0 && g.Y >= 0) g.Anchor = "custom";
             }
             catch { }
             return g;
@@ -62,10 +79,11 @@ namespace Manual6
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 var c = CultureInfo.InvariantCulture;
                 File.WriteAllLines(FilePath, new[] {
-                    "; Manual 6 gauge (ManualVI.exe writes this; the game's display reads it while it runs)",
-                    "style=" + Style, "theme=" + Theme,
+                    "; ManualVI gauge (ManualVI.exe and the in-game menu write this; the game's display reads it while it runs)",
+                    "style=" + Style, "theme=" + Theme, "place=" + Anchor,
                     "x=" + X.ToString("0.####", c), "y=" + Y.ToString("0.####", c),
-                    "size=" + Size.ToString("0.##", c), "opacity=" + Opacity.ToString("0.##", c) }, Encoding.UTF8);
+                    "size=" + Size.ToString("0.##", c), "opacity=" + Opacity.ToString("0.##", c),
+                    "units=" + Units, "show=" + (Show ? "1" : "0"), "dx=" + Dx, "dy=" + Dy });
             }
             catch { }
         }
@@ -75,8 +93,16 @@ namespace Manual6
         // The window's top left on a screen, for a gauge of `w` x `h` pixels.
         public Point Place(Rectangle screen, int w, int h)
         {
-            float cx = X < 0 ? screen.Width - w / 2f - 24 : X * screen.Width;
-            float cy = Y < 0 ? screen.Height - h / 2f - 110 : Y * screen.Height;
+            float cx, cy;
+            if (Anchor == "custom" && X >= 0 && Y >= 0) { cx = X * screen.Width; cy = Y * screen.Height; }
+            else
+            {
+                string a = Anchor == "custom" ? "br" : Anchor;
+                cx = a[1] == 'l' ? w / 2f + 24 : a[1] == 'c' ? screen.Width / 2f : screen.Width - w / 2f - 24;
+                cy = a[0] == 't' ? h / 2f + 24 : screen.Height - h / 2f - 110;
+            }
+            cx += Dx * Nudge * screen.Width;
+            cy -= Dy * Nudge * screen.Height;
             int x = (int)Math.Round(cx - w / 2f), y = (int)Math.Round(cy - h / 2f);
             x = Math.Max(0, Math.Min(screen.Width - w, x));
             y = Math.Max(0, Math.Min(screen.Height - h, y));
@@ -91,6 +117,8 @@ namespace Manual6
         public float Rpm, Top = 7000, Speed = -1, Throttle;
         public double Trip;
         public long Ms;
+
+        public GaugeState Copy() { return (GaugeState)MemberwiseClone(); }
 
         // Made-up readings that drive through the gears, for previews.
         public static GaugeState Demo(double t)
@@ -156,9 +184,18 @@ namespace Manual6
             }
         }
 
+        [ThreadStatic] static string unit;
+
         public static void Draw(Graphics g, GaugeSettings set, GaugeState s)
         {
             var t = Theme.Get(set.Theme);
+            unit = set.Units == "mph" ? "mph" : "km/h";
+            if (set.Units == "mph" && s.Speed > 0)
+            {
+                var m = s.Copy();
+                m.Speed = s.Speed * 0.621371f;
+                s = m;
+            }
             switch (set.Style)
             {
                 case "round": Round(g, t, s); break;
@@ -233,6 +270,8 @@ namespace Manual6
         {
             return s.Refused ? Red : s.Clutch ? Yellow : s.Gear == "R" ? Color.FromArgb(255, 150, 96) : s.Gear == "N" ? Color.FromArgb(200, 200, 210) : Green;
         }
+
+        static string Unit { get { return unit ?? "km/h"; } }
 
         static string SpeedText(GaugeState s) { return s.Speed < 0 ? "--" : ((int)Math.Round(s.Speed)).ToString(); }
         static bool ShiftNow(GaugeState s) { return s.Top > 0 && s.Rpm >= s.Top * 0.9f; }
@@ -345,7 +384,7 @@ namespace Manual6
             BigGear(g, s, t, tx, ty + 2, 64);
             if (speedInside)
             {
-                DigitBox(g, SpeedText(s) + " km/h", t.Digits, tx, ty + 44, 100, 20, 13);
+                DigitBox(g, SpeedText(s) + " " + Unit, t.Digits, tx, ty + 44, 100, 20, 13);
             }
             else DigitBox(g, ((int)s.Rpm).ToString("0000"), t.Accent, tx, ty + 44, 80, 20, 13);
             using (var pen = new Pen(Color.FromArgb(50, 255, 255, 255), 5f) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, tx - 92, ty - 92, 184, 184, 58, 64);
@@ -360,7 +399,7 @@ namespace Manual6
         {
             float sx = 132, sy = 138, sr = 112;
             Dial(g, t, sx, sy, sr, 280, 40, 4, 1, 1000, Math.Max(0, s.Speed));
-            using (var f = Fnt(11, true)) Centre(g, "km/h", f, A(170, Color.White), sx, sy - 40);
+            using (var f = Fnt(11, true)) Centre(g, Unit, f, A(170, Color.White), sx, sy - 40);
             using (var f = Fnt(30, true)) Centre(g, SpeedText(s), f, Color.White, sx, sy + 46);
             DigitBox(g, s.Trip.ToString("0000.0", CultureInfo.InvariantCulture), t.Digits, sx, sy + 66, 88, 20, 13);
             Tach(g, t, s, 388, 136, 124, false);
@@ -386,7 +425,7 @@ namespace Manual6
             using (var f = Fnt(10, true)) Centre(g, "GEAR", f, A(150, Color.White), gb.X + gb.Width / 2, gb.Y + 9);
             // Speed and rpm.
             using (var f = Fnt(50, true)) Text(g, SpeedText(s), f, Color.White, new RectangleF(112, 10, 130, 64), StringAlignment.Far);
-            using (var f = Fnt(13, true)) Text(g, "km/h", f, A(170, Color.White), new RectangleF(246, 44, 60, 22), StringAlignment.Near);
+            using (var f = Fnt(13, true)) Text(g, Unit, f, A(170, Color.White), new RectangleF(246, 44, 60, 22), StringAlignment.Near);
             using (var f = Mono(18)) Text(g, ((int)s.Rpm).ToString("0000"), f, t.Digits, new RectangleF(118, 74, 124, 26), StringAlignment.Far);
             using (var f = Fnt(12, true)) Text(g, "rpm", f, A(170, Color.White), new RectangleF(246, 76, 60, 22), StringAlignment.Near);
             // Rev bar: 24 segments.
@@ -440,7 +479,7 @@ namespace Manual6
             using (var p = Rounded(gb, 12)) using (var b = new SolidBrush(Color.FromArgb(160, 0, 0, 0))) g.FillPath(b, p);
             BigGear(g, s, t, 215, 97, 70);
             using (var f = Fnt(40, true)) Centre(g, SpeedText(s), f, Color.White, 92, 88);
-            using (var f = Fnt(11, true)) Centre(g, "km/h", f, A(160, Color.White), 92, 120);
+            using (var f = Fnt(11, true)) Centre(g, Unit, f, A(160, Color.White), 92, 120);
             using (var f = Mono(30)) Centre(g, ((int)s.Rpm).ToString(), f, t.Digits, 338, 88);
             using (var f = Fnt(11, true)) Centre(g, "rpm", f, A(160, Color.White), 338, 120);
             using (var f = Fnt(9, true))
@@ -465,7 +504,7 @@ namespace Manual6
                 if (share > 0.01f) g.DrawArc(pen, cx - rr + 2, cy - rr + 2, 2 * rr - 4, 2 * rr - 4, 135, 270 * share);
             BigGear(g, s, t, cx, cy + 1, 36);
             using (var f = Fnt(38, true)) Text(g, SpeedText(s), f, Color.White, new RectangleF(84, 14, 90, 48), StringAlignment.Far);
-            using (var f = Fnt(12, true)) Text(g, "km/h", f, A(170, Color.White), new RectangleF(176, 34, 46, 20), StringAlignment.Near);
+            using (var f = Fnt(12, true)) Text(g, Unit, f, A(170, Color.White), new RectangleF(176, 34, 46, 20), StringAlignment.Near);
             using (var f = Mono(12)) Text(g, ((int)s.Rpm) + " rpm", f, t.Digits, new RectangleF(84, 58, 134, 18), StringAlignment.Far);
             if (s.Clutch)
                 using (var f = Fnt(9, true)) Pill(g, new RectangleF(88, 62, 46, 13), "CLUTCH", Yellow, Ink, f);

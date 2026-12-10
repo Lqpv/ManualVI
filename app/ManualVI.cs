@@ -47,7 +47,7 @@ namespace ManualVI
             { "ar", new[] {
                 new[] { "قير عادي بست سرعات", "ست سرعات مع كلتش، تشغله وتطفيه من اليد." },
                 new[] { "عداد القير", "القير والـ rpm ونوع الدفع تحت يمين الشاشة وأنت سايق." },
-                new[] { "نوع الدفع", "زر Home يبدّل بين الأصلي، رباعي، خلفي، أمامي." },
+                new[] { "منيو داخل اللعبة", "Home أو R1 + ← يفتحه: نوع الدفع، القير، وشكل العداد ومكانه." },
                 new[] { "بدون فرامل إجبارية", "إذا السيارة تنزلق لورا وأنت دايس بنزين ما تفرمل لحالها." },
                 new[] { "العزم بعد اللفة", "الكلتش يزحلق بدل ما ينقطع العزم، والمكينة ما تطيح للسلانسيه." },
                 new[] { "إكس بوكس وبلايستيشن", "يشتغل مع يد إكس بوكس و DualSense و DualShock 4، سلك أو بلوتوث." },
@@ -55,7 +55,7 @@ namespace ManualVI
             { "en", new[] {
                 new[] { "Manual 6-speed", "Six gears with a clutch, switched on and off from the pad." },
                 new[] { "Gear display", "Gear, rpm and drive layout at the bottom right while driving." },
-                new[] { "Drive layout", "The Home key switches between stock, AWD, RWD and FWD." },
+                new[] { "In-game menu", "Home or R1 + ← opens it: drive layout, gearbox, and the gauge's look and place." },
                 new[] { "No forced brake", "Rolling backwards with the throttle held does not brake by itself." },
                 new[] { "Torque after a spin", "The clutch slips instead of the torque being cut; the engine does not fall to idle." },
                 new[] { "Xbox and PlayStation", "Works with Xbox pads, DualSense and DualShock 4, USB or Bluetooth." },
@@ -84,7 +84,7 @@ namespace ManualVI
                 { "PillReady", "جاهز" }, { "PillUpdate", "فيه تحديث" }, { "PillNotInstalled", "المود مو مثبّت" },
                 { "PillNoLarp", "ما لقيت Larp" }, { "PillOffline", "ما فيه اتصال" }, { "PillBusy", "جاري العمل" },
                 { "Keyboard", "كيبورد" },
-                { "Ctrl0", "تشغيل وإطفاء القير العادي" }, { "Ctrl1", "قير لفوق / قير لتحت" }, { "Ctrl2", "الكلتش" }, { "Ctrl3", "نوع الدفع" },
+                { "Ctrl0", "تشغيل وإطفاء القير العادي" }, { "Ctrl1", "قير لفوق / قير لتحت" }, { "Ctrl2", "الكلتش" }, { "Ctrl3", "المنيو (نوع الدفع والعداد)" },
                 { "CtrlNote", "عداد القير يطلع تحت يمين الشاشة وأنت سايق، واللعبة لازم تكون Borderless أو Windowed." },
                 { "ConfirmRemove", "تبي تحذف المود من Larp؟" },
                 { "NotInstalled", "مو مثبّت" },
@@ -130,7 +130,7 @@ namespace ManualVI
                 { "PillReady", "Ready" }, { "PillUpdate", "Update available" }, { "PillNotInstalled", "Not installed" },
                 { "PillNoLarp", "No Larp folder" }, { "PillOffline", "Offline" }, { "PillBusy", "Working" },
                 { "Keyboard", "Keyboard" },
-                { "Ctrl0", "Manual on / off" }, { "Ctrl1", "Gear up / gear down" }, { "Ctrl2", "Clutch" }, { "Ctrl3", "Drive layout" },
+                { "Ctrl0", "Manual on / off" }, { "Ctrl1", "Gear up / gear down" }, { "Ctrl2", "Clutch" }, { "Ctrl3", "Menu (drive layout, gauge)" },
                 { "CtrlNote", "The gear display shows at the bottom right while driving; the game must be borderless or windowed." },
                 { "ConfirmRemove", "Remove the mod from Larp?" },
                 { "NotInstalled", "not installed" },
@@ -169,7 +169,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.5.0";
+        public const string AppVersion = "1.6.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -185,6 +185,8 @@ namespace ManualVI
         readonly Timer preview = new Timer { Interval = 33 };
         readonly Stopwatch previewClock = Stopwatch.StartNew();
         Manual6.GaugeSettings gauge = Manual6.GaugeSettings.Load();
+        DateTime gaugeTime = DateTime.MinValue;
+        long gaugeChecked;
         Hot dragging;
         readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
 
@@ -221,7 +223,21 @@ namespace ManualVI
             using (var g = CreateGraphics()) scale = g.DpiX / 96f;
             ClientSize = new Size((int)(W * scale), (int)(H * scale));
             anim.Tick += delegate { spin = (spin + 0.012f) % 1f; Invalidate(); };
-            preview.Tick += delegate { if (page == "gauge") Invalidate(); };
+            preview.Tick += delegate
+            {
+                // The in-game menu writes gauge.ini too: taken again when it changed (not mid-drag).
+                if (dragging == null && previewClock.ElapsedMilliseconds - gaugeChecked >= 1000)
+                {
+                    gaugeChecked = previewClock.ElapsedMilliseconds;
+                    try
+                    {
+                        var t = File.Exists(Manual6.GaugeSettings.FilePath) ? File.GetLastWriteTimeUtc(Manual6.GaugeSettings.FilePath) : DateTime.MinValue;
+                        if (t != gaugeTime) { gaugeTime = t; gauge = Manual6.GaugeSettings.Load(); if (page == "gauge") Invalidate(); }
+                    }
+                    catch { }
+                }
+                if (page == "gauge") Invalidate();
+            };
             preview.Start();
 
             status = updated ? string.Format(T("AppUpdated"), AppVersion) : larpDir == "" ? T("NotFound") : T("Checking");
@@ -387,7 +403,7 @@ namespace ManualVI
             Txt(g, "ManualVI", F(21, true), Color.White, M(62, 10, 130, 40), 0, false, true);
 
             string[] pages = { "home", "features", "controls", "gauge" };
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < pages.Length; i++)
             {
                 string id = "tab" + i, pg = pages[i];
                 var r = M(200 + i * 100, 13, 92, 34);
@@ -585,6 +601,7 @@ namespace ManualVI
                 new[] { "B + X", "○ + □", T("Ctrl0") },
                 new[] { "B / X", "○ / □", T("Ctrl1") },
                 new[] { "LB", "L1", T("Ctrl2") },
+                new[] { "RB + ←", "R1 + ←", T("Ctrl3") },
                 new[] { "Home", T("Keyboard"), T("Ctrl3") } };
             Txt(g, "Xbox", F(12, true), A(150, 255, 255, 255), M(64, 138, 110, 18), 1, false, true);
             Txt(g, "PlayStation", F(12, true), A(150, 255, 255, 255), M(184, 138, 120, 18), 1, false, true);
@@ -688,12 +705,14 @@ namespace ManualVI
             AddDrag("place", mini, q =>
             {
                 float hw = gr.Width / 2 / mini.Width, hh = gr.Height / 2 / mini.Height;
+                gauge.Anchor = "custom";
+                gauge.Dx = 0; gauge.Dy = 0;
                 gauge.X = Clamp((q.X - mini.X) / mini.Width, hw, 1 - hw);
                 gauge.Y = Clamp((q.Y - mini.Y) / mini.Height, hh, 1 - hh);
             });
             Txt(g, T("GPlaceHint"), F(13, false), A(190, 255, 255, 255), M(264, 452, 254, 44), 0, true);
             var rb = M(264, 506, 150, 34);
-            Chip(g, "greset", rb, T("GReset"), false, () => { gauge.X = -1; gauge.Y = -1; gauge.Save(); });
+            Chip(g, "greset", rb, T("GReset"), false, () => { gauge.X = -1; gauge.Y = -1; gauge.Anchor = "br"; gauge.Dx = 0; gauge.Dy = 0; gauge.Save(); });
 
             // Style.
             Txt(g, T("GStyle"), F(14, true), Color.White, M(544, 140, 368, 22));

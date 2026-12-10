@@ -1,8 +1,8 @@
-// Manual 6 in-game display: an always-on-top, click-through window drawn with per-pixel alpha, fed by the line
+﻿// Manual 6 in-game display: an always-on-top, click-through window drawn with per-pixel alpha, fed by the line
 // manual6.dll keeps in Larp\logs\manual6-hud.txt:
 //   <driving 0/1> <manual 0/1> <gear> <revs share> <rpm> <refused 0/1> <clutch 0/1> <AWD/RWD/FWD/-> <switched 0/1>
 //   <km/h, -1 unknown> <top rpm> <throttle 0..1>
-// Its look and place come from gauge.ini (Gauges.cs), read again whenever it changes. Copyright (c) 2026 Lqpv, see LICENSE.
+// Its look and place come from gauge.ini (Gauges.cs), read again whenever it changes. The in-game menu: Menu.cs. Copyright (c) 2026 Lqpv, see LICENSE.
 
 using System;
 using System.Diagnostics;
@@ -45,6 +45,8 @@ namespace Manual6
         string last = "";
         float fade;
         long lastTick, lastTop, lastSettings;
+        MenuOverlay menu;
+        bool menuOpen;
 
         protected override CreateParams CreateParams
         {
@@ -72,7 +74,16 @@ namespace Manual6
             StartPosition = FormStartPosition.Manual;
             Fit();
             timer.Tick += delegate { Tick(); };
-            Shown += delegate { timer.Start(); Tick(); };
+            Shown += delegate
+            {
+                // The menu's state beside the readings (Larp\logs\manual6-menu.txt).
+                string menuFile = string.IsNullOrEmpty(file) ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), "manual6-menu.txt");
+                menu = new MenuOverlay(menuFile, screen, dpi);
+                menu.Show();
+                timer.Start();
+                Tick();
+            };
+            FormClosed += delegate { if (menu != null) menu.Close(); };
         }
 
         float GaugeScale { get { return dpi * set.Size; } }
@@ -129,10 +140,12 @@ namespace Manual6
         {
             if (!demo && (game == null || game.HasExited)) { timer.Stop(); Close(); return; }
             long now = clock.ElapsedMilliseconds;
-            if (now - lastSettings >= 500) { lastSettings = now; CheckSettings(); }
+            // Quicker while the menu changes them.
+            if (now - lastSettings >= (menuOpen ? 100 : 500)) { lastSettings = now; CheckSettings(); }
             Read();
             float dt = lastTick == 0 ? 0.016f : Math.Min(0.1f, (now - lastTick) / 1000f);
             lastTick = now;
+            if (menu != null) menuOpen = menu.Tick(now, dt, set);
             float k = 1 - (float)Math.Exp(-dt * 14);
             shown.Driving = target.Driving; shown.Manual = target.Manual; shown.Gear = target.Gear; shown.Refused = target.Refused;
             shown.Clutch = target.Clutch; shown.Drive = target.Drive; shown.Switched = target.Switched; shown.Top = target.Top; shown.Ms = now;
@@ -141,15 +154,20 @@ namespace Manual6
             shown.Throttle += (target.Throttle - shown.Throttle) * k;
             if (target.Driving && target.Speed > 0) target.Trip += target.Speed * dt / 3600.0;
             shown.Trip = target.Trip;
-            fade += ((target.Driving ? 1f : 0f) - fade) * (1 - (float)Math.Exp(-dt * 8));
-            if (fade < 0.01f && !target.Driving) { Present(null); return; }
+            // Shown while driving (unless turned off), and on the menu's gauge page, to see its changes.
+            bool gaugePage = menu != null && menu.GaugePage;
+            bool want = (target.Driving && set.Show) || gaugePage;
+            fade += ((want ? 1f : 0f) - fade) * (1 - (float)Math.Exp(-dt * 8));
+            if (fade < 0.01f && !want) { Present(null); return; }
             // Back on top of the game four times a second: a borderless full-screen game puts itself above us.
             if (now - lastTop >= 250)
             {
                 lastTop = now;
                 SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040);
             }
-            using (var bmp = Render(set, shown, Width, Height, GaugeScale, false)) Present(bmp);
+            // On foot on the gauge page: made-up readings, to see the gauge move.
+            var s = gaugePage && !target.Driving ? GaugeState.Demo(clock.Elapsed.TotalSeconds) : shown;
+            using (var bmp = Render(set, s, Width, Height, GaugeScale, false)) Present(bmp);
         }
 
         public static Bitmap Render(GaugeSettings set, GaugeState s, int w, int h, float scale, bool backdrop)

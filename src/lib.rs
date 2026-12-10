@@ -14,6 +14,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod manual_gearbox;
+mod menu;
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ pub extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_v
 }
 
 /// `Larp` (the folder above `mods`).
-fn root() -> &'static Path {
+pub(crate) fn root() -> &'static Path {
     ROOT.get_or_init(|| {
         let mut buf = [0u16; MAX_PATH as usize * 4];
         // SAFETY: our own module handle and a buffer of that many characters.
@@ -75,41 +76,8 @@ fn start() {
             tracing::warn!("manual6: the game image was not found (another game build?): nothing hooked");
             return;
         }
-        drive_key();
+        menu::start();
         overlay();
-    });
-}
-
-/// The drive layout key (Home, or `MANUAL6_DRIVE_KEY`: a virtual-key code, e.g. 0x24): stock, AWD, RWD, FWD,
-/// stock... Only while the game's window is in front.
-fn drive_key() {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    let key = std::env::var("MANUAL6_DRIVE_KEY")
-        .ok()
-        .and_then(|v| {
-            let v = v.trim();
-            v.strip_prefix("0x").map_or_else(|| v.parse().ok(), |h| i32::from_str_radix(h, 16).ok())
-        })
-        .unwrap_or(0x24);
-    tracing::info!(key = format_args!("{key:#x}"), "manual6: drive layout key (stock, AWD, RWD, FWD)");
-    let _ = std::thread::Builder::new().name("manual6-drive-key".into()).spawn(move || {
-        let mut was = false;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(30));
-            // SAFETY: plain queries.
-            let down = unsafe { GetAsyncKeyState(key) } as u16 & 0x8000 != 0;
-            let ours = unsafe {
-                let mut pid = 0;
-                GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
-                pid == std::process::id()
-            };
-            if down && !was && ours {
-                let next = manual_gearbox::drive::cycle();
-                tracing::info!(wanted = manual_gearbox::drive::name(next), "manual6: drive layout asked");
-            }
-            was = down;
-        }
     });
 }
 
@@ -363,6 +331,23 @@ unsafe fn hook_xinput() {
     }
     // SAFETY: as above, for the PlayStation pads larp reads itself (HID).
     unsafe { sony::hook() };
+    // SAFETY: our function has GetAsyncKeyState's signature.
+    let keys = unsafe { hook_import("user32", b"GetAsyncKeyState", key_state as *const () as usize, &KEY_STATE) };
+    if keys == 0 {
+        tracing::warn!("manual6: GetAsyncKeyState not imported by larp.exe (the menu's keys reach the game)");
+    }
+}
+
+static KEY_STATE: AtomicUsize = AtomicUsize::new(0);
+
+/// larp's keyboard reads: the menu's keys read as up while it has them.
+unsafe extern "system" fn key_state(vk: i32) -> i16 {
+    if menu::hides_key(vk) {
+        return 0;
+    }
+    // SAFETY: the original GetAsyncKeyState, stored before the import pointed here.
+    let original: unsafe extern "system" fn(i32) -> i16 = unsafe { std::mem::transmute(KEY_STATE.load(Relaxed)) };
+    unsafe { original(vk) }
 }
 
 /// The gearbox's filter for one pad's reading (`source`: an XInput slot, or 100 + a PlayStation pad):
@@ -376,7 +361,10 @@ fn filter(source: i32, bits: u32, lt: f32, rt: f32, lx: f32) -> Option<u32> {
         return None;
     }
     manual_gearbox::set_stick(lx);
-    Some(manual_gearbox::filter_pad(bits, lt, rt, Instant::now()))
+    let now = Instant::now();
+    // The menu's buttons while it is open: neither the gearbox nor the game gets them.
+    let hidden = menu::pad(bits, now);
+    Some(manual_gearbox::filter_pad(bits & !hidden, lt, rt, now) & !hidden)
 }
 
 /// larp reads DualSense / DualShock 4 pads itself, from their HID reports (`CreateFileW` on the pad,
@@ -503,14 +491,21 @@ mod sony {
         if !SEEN.swap(true, Relaxed) {
             tracing::info!(dualsense, bluetooth, report = id, "manual6: PlayStation pad reports seen");
         }
-        let bits = BUTTONS
+        let mut bits = BUTTONS
             .iter()
             .filter(|&&(byte, mask, _)| report[buttons + byte] & mask != 0)
             .fold(0, |all, &(_, _, bit)| all | bit);
+        // The D-pad: a hat in the first button byte's low half (0 up, then clockwise; 8 none).
+        const DPAD: u32 = 0x40 | 0x80 | 0x100 | 0x200;
+        const HAT: [u32; 8] = [0x40, 0x40 | 0x200, 0x200, 0x80 | 0x200, 0x80, 0x80 | 0x100, 0x100, 0x40 | 0x100];
+        bits |= HAT.get(usize::from(report[buttons] & 0x0F)).copied().unwrap_or(0);
         let (lt, rt) = (f32::from(report[triggers]) / 255.0, f32::from(report[triggers + 1]) / 255.0);
         let lx = (f32::from(report[stick]) - 128.0) / 127.0;
         let Some(out) = filter(100 + pad as i32, bits, lt, rt, lx) else { return };
         let (taken, given) = (bits & !out, out & !bits);
+        if taken & DPAD != 0 {
+            report[buttons] = (report[buttons] & 0xF0) | 8;
+        }
         for &(byte, mask, bit) in &BUTTONS {
             if taken & bit != 0 {
                 report[buttons + byte] &= !mask;

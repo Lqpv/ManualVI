@@ -345,16 +345,24 @@ pub fn filter_pad(buttons: u32, left_trigger: f32, right_trigger: f32, now: Inst
         out &= !*CLUTCH_KEY;
     }
     if toggled {
-        let on = !MANUAL.load(Relaxed);
-        MANUAL.store(on, Relaxed);
-        HELD.store(-1, Relaxed);
-        PENDING.store(0, Relaxed);
-        tracing::info!(manual = on, "manual gearbox switched {}", if on { "on" } else { "off" });
+        set_manual(!MANUAL.load(Relaxed));
     }
     if shift != 0 {
         PENDING.fetch_add(shift, Relaxed);
     }
     out
+}
+
+pub fn manual_on() -> bool {
+    MANUAL.load(Relaxed)
+}
+
+/// Manual on or off (the pad's switch, or the menu).
+pub fn set_manual(on: bool) {
+    MANUAL.store(on, Relaxed);
+    HELD.store(-1, Relaxed);
+    PENDING.store(0, Relaxed);
+    tracing::info!(manual = on, "manual gearbox switched {}", if on { "on" } else { "off" });
 }
 
 /// One pad reading through the filter: the buttons the title gets, the

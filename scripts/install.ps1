@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Installs (or removes) the Manual 6 mod (manual6.dll) into a Larp folder's mods folder.
 .DESCRIPTION
@@ -167,6 +167,6 @@ $Version = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath 
 Say ""
 Say "  Done. Manual 6 is installed in Larp\mods." Green
 Say "  Pad: B+X = manual on/off, B = up, X = down, LB = clutch." Gray
-Say "  Gear gauge: shown while driving; style and place on the Gauge page of ManualVI.exe." Gray
+Say "  Gear gauge: shown while driving; style and place in the in-game menu (R1 + Left or Home) or on the Gauge page of ManualVI.exe." Gray
 Say "  Log: Larp\logs\manual6.log. MANUAL6=0 turns the mod off, MANUAL6_OVERLAY=0 the display." Gray
 exit 0

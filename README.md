@@ -16,7 +16,8 @@
 وكل ما تفتحه يتحقق إذا فيه نسخة جديدة من المود أو من البرنامج نفسه، وإذا فيه يسألك ويحدّث. سكّر اللعبة قبل التثبيت.
 
 في صفحة **العداد** تختار شكل عداد القير (عدادين، دائري، رقمي، رياضي، بسيط) وألوانه (6 ألوان) وحجمه ووضوحه، وتسحبه
-لأي مكان في الشاشة. التغيير ينحفظ على طول، وإذا اللعبة شغالة يتغير العداد فيها خلال ثانية.
+لأي مكان في الشاشة. التغيير ينحفظ على طول، وإذا اللعبة شغالة يتغير العداد فيها خلال ثانية. ونفس الإعدادات موجودة في
+المنيو داخل اللعبة. البرنامج ما يشتغل في الخلفية: تقدر تسكّره بعد ما تثبّت.
 
 إذا ويندوز طلع لك "Windows protected your PC" اضغط **More info** وبعدها **Run anyway** (البرنامج مو موقّع).
 
@@ -34,16 +35,18 @@
 | B | دائرة | قير لفوق |
 | X | مربع | قير لتحت |
 | LB | L1 | الكلتش |
-| Home (كيبورد) | Home (كيبورد) | نوع الدفع: الأصلي، رباعي، خلفي، أمامي |
+| RB + ← | R1 + ← | المنيو داخل اللعبة (أو Home في الكيبورد) |
 
 يشتغل مع يد إكس بوكس، ومع يد DualSense و DualShock 4 (سلك أو بلوتوث).
 
 ### المميزات
 
 - **عداد القير**: عداد فوق اللعبة وأنت سايق، فيه القير والسرعة (تقريبية) والـ rpm والبنزين ونوع الدفع، ويشتغل
-  مع ملء الشاشة. شكله ومكانه تغيّرها من صفحة العداد في البرنامج. يطلع وأنت راكب سيارة ويختفي لما تنزل (للحين
+  مع ملء الشاشة. شكله ولونه وحجمه ووضوحه ومكانه ووحدة السرعة تغيّرها من صفحة العداد في المنيو أو في البرنامج. يطلع وأنت راكب سيارة ويختفي لما تنزل (للحين
   ممكن يرمش أحياناً أو يتأخر في الاختفاء، وبنصلحه في تحديث جاي).
-- **تبديل نوع الدفع** (زر Home): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
+- **المنيو داخل اللعبة** (R1 + ← أو Home): نوع الدفع، وتشغيل القير العادي وإطفاؤه، وزر "إعدادات العداد" يفتح صفحة
+  العداد، وزر "إعدادات المنيو" فيه لغة المنيو (عربي أو إنجليزي) ومكانه (يسار، بالنص، يمين) وحجمه (✕ أو Enter يدخل، ○ أو Esc يرجع). وهو مفتوح، أزراره ما توصل للعبة (ما يطلع الجوال).
+- **تبديل نوع الدفع** (من المنيو): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
   يطلع في العداد تحت الـ rpm: رمادي إذا هو الأصلي، وأزرق إذا أنت غيّرته. يرجع للأصلي إذا اخترت الأصلي أو ركبت
   سيارة ثانية. وأنت مغيّره، ممكن السيارات اللي من نفس موديلك في الشارع تمشي بنفس الدفع.
 - **بدون فرامل إجبارية**: إذا السيارة تنزلق لورا وأنت دايس بنزين، ما تفرمل لحالها ولا تولّع لمبات الفرامل.
@@ -52,7 +55,7 @@
 ### ملاحظات
 
 - `MANUAL6=0` يطفي المود كامل، و `MANUAL6_OVERLAY=0` يطفي العداد.
-- `MANUAL6_DRIVE_KEY` يغيّر زر نوع الدفع (رقم الزر، مثلاً `0x76` لزر F7).
+- `MANUAL6_MENU_KEY` يغيّر زر المنيو بدل Home (رقم الزر، مثلاً `0x76` لزر F7).
 - السجل في `Larp\logs\manual6.log`.
 
 ### الرخصة
@@ -77,7 +80,7 @@ or of the app itself, asks, and updates. Close the game before installing.
 
 On its **Gauge** page you pick the gear gauge's style (dual, round, digital, sport, minimal), colours (6), size and
 opacity, and drag it to any place on the screen. Saved at once; with the game running its gauge changes within a
-second.
+second. The in-game menu has the same settings. The app does not run in the background: close it once installed.
 
 If Windows shows "Windows protected your PC", press **More info**, then **Run anyway** (the app is not signed).
 
@@ -96,17 +99,20 @@ If Windows shows "Windows protected your PC", press **More info**, then **Run an
 | B | Circle | Gear up |
 | X | Square | Gear down |
 | LB | L1 | Clutch |
-| Home (keyboard) | Home (keyboard) | Drive layout: stock, AWD, RWD, FWD, stock... |
+| RB + ← | R1 + ← | The in-game menu (or Home on the keyboard) |
 
 Works with XInput pads and with DualSense / DualShock 4 pads that larp reads itself (USB or Bluetooth).
 
 - **Gear gauge**: drawn over the game (full screen too) while you drive: gear, speed (an estimate), rpm, throttle
-  and drive layout. Style and place are set on the app's Gauge page. It shows in a car and hides on foot (it may
+  and drive layout. Style, colours, size, opacity, place and speed unit are set on the menu's gauge page or the app's. It shows in a car and hides on foot (it may
   still flicker now and then or hide late; a later update will fix that). `MANUAL6_OVERLAY=0` turns it off.
-- **Drive layout** (Home): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the
+- **In-game menu** (R1 + ← or Home): drive layout, manual gearbox on / off, "Gauge Settings", which opens the
+  gauge's page, and "Menu Settings": the menu's language (Arabic or English), place (left, centre, right) and size (A / ✕ or Enter opens, B / ○ or Escape goes back). While it is open its buttons do not reach the game
+  (no phone).
+- **Drive layout** (in the menu): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the
   rpm (grey: the car's own, blue: switched). Back to the car's own with stock or when you drive another car.
-  Cars of the same model nearby may drive the same way while it is switched. `MANUAL6_DRIVE_KEY` sets another
-  key (a virtual-key code, e.g. `0x76` for F7).
+  Cars of the same model nearby may drive the same way while it is switched. `MANUAL6_MENU_KEY` sets another menu
+  key than Home (a virtual-key code, e.g. `0x76` for F7).
 - `MANUAL6=0` turns the whole mod off. Log: `Larp\logs\manual6.log`.
 
 ## Driving changes

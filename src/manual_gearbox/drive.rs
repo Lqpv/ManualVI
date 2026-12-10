@@ -33,11 +33,25 @@ pub const ALL: u8 = 1;
 pub const REAR: u8 = 2;
 pub const FRONT: u8 = 3;
 
-/// The layout asked for (the key cycles it), and the one the player's car has now (for the display: the
+/// The layout asked for (the menu sets it), and the one the player's car has now (for the display: the
 /// car's own layout while stock).
 pub static WANTED: AtomicU8 = AtomicU8::new(STOCK);
 pub static SHOWN: AtomicU8 = AtomicU8::new(STOCK);
 pub static OVERRIDDEN: AtomicU8 = AtomicU8::new(0);
+/// The layout the player's car (the last one driven) has of its own: the menu leaves it out of its choices.
+pub static OWN: AtomicU8 = AtomicU8::new(STOCK);
+
+/// The layout after `from` in the menu (`dir` 1 or -1): stock, AWD, RWD, FWD, without the car's own (stock is
+/// that). A wanted layout that is the car's own counts as stock.
+pub fn step(from: u8, dir: i32, own: u8) -> u8 {
+    let mut at = if from == own { STOCK } else { from };
+    loop {
+        at = (i32::from(at) + dir).rem_euclid(4) as u8;
+        if at == STOCK || at != own {
+            return at;
+        }
+    }
+}
 
 /// What the title set, before the switch touched it: each drive data's weight, each wheel's flags.
 struct Seen {
@@ -57,13 +71,6 @@ pub fn name(layout: u8) -> &'static str {
         FRONT => "FWD",
         _ => "-",
     }
-}
-
-/// The next layout for the key: stock, all, rear, front, stock...
-pub fn cycle() -> u8 {
-    let next = (WANTED.load(Relaxed) + 1) % 4;
-    WANTED.store(next, Relaxed);
-    next
 }
 
 fn ok(p: u64) -> bool {
@@ -155,6 +162,7 @@ pub unsafe fn update(drivetrain: u64) {
     let share = |i: usize| shares[i];
     let driven = |i: usize| own_flags[i] & DRIVEN != 0 && share(i) > 0.0;
     let own = layout_of((0..count).any(|i| at_front(i, count) && driven(i)), (0..count).any(|i| !at_front(i, count) && driven(i)));
+    OWN.store(own, Relaxed);
     let driven_count = (0..count).filter(|&i| driven(i)).count();
     let total: f32 = (0..count).filter(|&i| driven(i)).map(share).sum::<f32>() / driven_count.max(1) as f32;
     // Two wheels sharing drive data must get the same share.
