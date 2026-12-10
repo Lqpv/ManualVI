@@ -46,6 +46,11 @@
   ممكن يرمش أحياناً أو يتأخر في الاختفاء، وبنصلحه في تحديث جاي).
 - **المنيو داخل اللعبة** (R1 + ← أو Home): نوع الدفع، وتشغيل القير العادي وإطفاؤه، وزر "إعدادات العداد" يفتح صفحة
   العداد، وزر "إعدادات المنيو" فيه لغة المنيو (عربي أو إنجليزي) ومكانه (يسار، بالنص، يمين) وحجمه (✕ أو Enter يدخل، ○ أو Esc يرجع). وهو مفتوح، أزراره ما توصل للعبة (ما يطلع الجوال).
+- **التحكم بالجر (TC)** (من المنيو: خفيف، متوسط، قوي): إذا العجلات اللي تدفع زحلقت، يخفف ضغطة RT لين تمسك. لمبة
+  TC في العداد تومض وهو يخفف. LT مع RT (برن اوت) يوقفه لين تفك LT. يشتغل بالكنترولر بس.
+- **لانش كنترول** (من المنيو: 40٪ إلى 80٪ من أعلى لفة): وأنت واقف اضغط LT و RT كامل، يفك الكلتش ويثبّت اللفات
+  (لمبة LAUNCH خضراء)، وفك LT تنطلق. وهو شغّال، LT و RT وأنت واقف لانش مو برن اوت.
+- **الأشرطة السوداء** (من المنيو): تشيل الأشرطة السوداء اللي فوق وتحت الصورة، وترجعها.
 - **الأداء** (من المنيو): لوحة جنب العداد فيها وقت 0-100 كم/س (أو 0-60 ميل/س) من الوقوف مع أفضل وقت، وأعلى
   سرعة، وقوة G الحين وأعلى قيمة. تشغّلها وتطفيها وتصفّر أرقامها من صفحة الأداء في المنيو.
 - **تبديل نوع الدفع** (من المنيو): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
@@ -111,6 +116,12 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
 - **In-game menu** (R1 + ← or Home): drive layout, manual gearbox on / off, "Gauge Settings", which opens the
   gauge's page, and "Menu Settings": the menu's language (Arabic or English), place (left, centre, right) and size (A / ✕ or Enter opens, B / ○ or Escape goes back). While it is open its buttons do not reach the game
   (no phone).
+- **Traction control** (in the menu: low, medium, high): when the driven wheels spin, RT is eased back until they
+  grip. The gauge's TC lamp flashes while it does. LT with RT (a burnout) stands it aside until LT is let go. Pad only.
+- **Launch control** (in the menu: 40% to 80% of the top revs): standing, press LT and RT fully; the clutch goes in and
+  the revs are held (a green LAUNCH lamp); let LT go to launch. While it is on, LT and RT standing launch instead of a
+  burnout.
+- **Black bars** (in the menu): removes the black bars above and below the picture, or brings them back.
 - **Performance** (in the menu): a panel by the gauge with the time from a standstill to 100 km/h (or 60 mph) and
   the best, the top speed, and the G force now and its peak. Turned on / off and reset on the menu's Performance page.
 - **Drive layout** (in the menu): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the

@@ -132,6 +132,9 @@ namespace Manual6
             {
                 case "drive": return L("نوع الدفع", "Drive layout");
                 case "manual": return L("القير العادي", "Manual gearbox");
+                case "tc": return L("التحكم بالجر (TC)", "Traction control");
+                case "bars": return L("الأشرطة السوداء", "Black bars");
+                case "launch": return L("لانش كنترول", "Launch control");
                 case "show": return L("إظهار العداد", "Show the gauge");
                 case "style": return L("الشكل", "Style");
                 case "theme": return L("اللون", "Colour");
@@ -161,7 +164,7 @@ namespace Manual6
             if (Get("page") == "perf") return L("الأداء: 0-100، أعلى سرعة، G", "Performance: 0-100, top speed, G");
             if (Get("page") == "gauge") return place ? L("مكان العداد", "Gauge Position") : L("إعدادات العداد", "Gauge Settings");
             if (Get("page") == "menu") return place ? L("مكان المنيو", "Menu Position") : L("إعدادات المنيو", "Menu Settings");
-            return row == "drive" || row == "manual" || row == "perf" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
+            return row == "drive" || row == "manual" || row == "tc" || row == "launch" || row == "perf" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
         }
 
         string Value(string row, GaugeSettings set)
@@ -178,6 +181,16 @@ namespace Manual6
                     string car = Get("car");
                     return car != "" && car != "-" ? L("الأصلي", "Stock") + " · " + car : L("الأصلي", "Stock");
                 case "manual": return Get("manual") == "1" ? L("شغّال", "On") : L("طافي", "Off");
+                case "launch": return Get("launch") == "0" || Get("launch") == "" ? L("طافي", "Off") : Get("launch") + L("٪ من أعلى لفة", "% of top revs");
+                case "bars": return Get("bars") == "0" ? L("مشالة", "Removed") : L("ظاهرة", "Shown");
+                case "tc":
+                    switch (Get("tc"))
+                    {
+                        case "1": return L("خفيف", "Low");
+                        case "2": return L("متوسط", "Medium");
+                        case "3": return L("قوي", "High");
+                        default: return L("طافي", "Off");
+                    }
                 case "show": return set.Show ? L("شغّال", "On") : L("طافي", "Off");
                 case "style":
                     switch (set.Style)

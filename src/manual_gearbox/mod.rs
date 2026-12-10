@@ -44,7 +44,8 @@
 //! `VICTORY_MANUAL_HUD=<file>`: a line for the gear display (`Gear-Overlay.ps1`)
 //! is kept in that file, rewritten when it changes (at most ten times a second):
 //! `<driving 0/1> <manual 0/1> <gear: R, N or 1..> <revs share> <rpm> <refused 0/1> <clutch 0/1>
-//! <drive layout> <layout switched 0/1> <km/h, -1 unknown> <top rpm> <throttle 0..1>`.
+//! <drive layout> <layout switched 0/1> <km/h, -1 unknown> <top rpm> <throttle 0..1> <traction control:
+//! 0 off, 1 on, 2 holding back> <launch control: 0 off, 1 ready, 2 holding>`.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -53,6 +54,9 @@ use std::time::{Duration, Instant};
 mod hook;
 pub(crate) mod drive;
 pub(crate) mod perf;
+pub(crate) mod tc;
+pub(crate) mod letterbox;
+pub(crate) mod launch;
 use hook::Regs;
 use hook as callhook;
 
@@ -252,6 +256,33 @@ fn body_speed(drivetrain: u64) -> Option<f32> {
 static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
 
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// The title's image base (0 before the gearbox is installed).
+pub(crate) fn base() -> u64 {
+    BASE.load(Relaxed) as u64
+}
+
+/// The clutch in: the driver's (manual), or launch control's while it holds the revs.
+fn clutch_in() -> bool {
+    CLUTCH.load(Relaxed) || launch::HOLDING.load(Relaxed)
+}
+
+/// The triggers the game gets as launch control has them (the pad hooks, before traction control).
+pub fn launch_triggers(lt: f32, rt: f32) -> (f32, f32) {
+    let car = launch::Car {
+        driving: in_car() && !paused(),
+        speed: f32::from_bits(SHOWN_SPEED.load(Relaxed)),
+        gear: SHOWN_GEAR.load(Relaxed),
+        rpm: SHOWN_RPM.load(Relaxed) as f32,
+        top_rpm: SHOWN_TOP.load(Relaxed) as f32,
+    };
+    launch::step(lt, rt, car, ms())
+}
+
+/// The share of RT traction control lets through now (the pad hooks).
+pub fn throttle_share() -> f32 {
+    tc::scale(ms())
+}
 
 fn ms() -> u64 {
     START.elapsed().as_millis() as u64
@@ -787,6 +818,8 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
     if player && from_drive {
         // SAFETY: that caller keeps its drivetrain in rsi (0x145198890; 0x1451998f0 gives it back before its jump).
         unsafe { drive::update(rsi) };
+        // Traction control: the driven wheels' slip sets how much of RT the pad passes.
+        tc::update(rsi, now);
         // The engine of this gearbox (`[drivetrain + 0x10]`: + 0x2a0 the engine, + 0x2a8 the gearbox), for the
         // slipping clutch to hold its revs.
         // SAFETY: the drivetrain the title is updating; each pointer checked before it is read.
@@ -933,7 +966,7 @@ unsafe extern "C" fn update_returned(_rax: u64, slot: *mut u64) {
         // has, as a clutch let out on a car rolling the other way does.
         // The game's own cut (state 1 or 2 with the byte at +0x6c set) while RT is held in a forward gear: a
         // slipping clutch from now on instead.
-        if !CLUTCH.load(Relaxed) && SLIP_GB.load(Relaxed) != gb && MAY_SLIP_GB.load(Relaxed) == gb {
+        if !clutch_in() && SLIP_GB.load(Relaxed) != gb && MAY_SLIP_GB.load(Relaxed) == gb {
             let own: i32 = rd(gb, DRIVE_STATE);
             // Only with the engine bogged down (the game cuts the drive so it does not stall): at the top of
             // its revs the cut is the limiter's, and a slip there would toggle with it every few steps.
@@ -944,7 +977,7 @@ unsafe extern "C" fn update_returned(_rax: u64, slot: *mut u64) {
                 SLIP_GB.store(gb, Relaxed);
             }
         }
-        if !CLUTCH.load(Relaxed) && SLIP_GB.load(Relaxed) == gb {
+        if !clutch_in() && SLIP_GB.load(Relaxed) == gb {
             let own: i32 = rd(gb, DRIVE_STATE);
             if (0..=4).contains(&own) {
                 if let Ok(mut saved) = DRIVE_SAVED.lock() {
@@ -975,13 +1008,23 @@ unsafe extern "C" fn update_returned(_rax: u64, slot: *mut u64) {
                 }
             }
         }
-        if CLUTCH.load(Relaxed) && PLAYER.load(Relaxed) == gb {
+        // The clutch: the driver's (manual), or launch control's while it holds the revs.
+        if clutch_in() && PLAYER.load(Relaxed) == gb {
             let own: i32 = rd(gb, DRIVE_STATE);
             if (0..=4).contains(&own) {
                 if let Ok(mut saved) = DRIVE_SAVED.lock() {
                     *saved = Some((gb, own));
                 }
                 wr(gb, DRIVE_STATE, DRIVE_NONE);
+            }
+            // Launch control: the engine's revs capped at its mark (rad/s at +0x34).
+            let engine = ENGINE.load(Relaxed);
+            if launch::HOLDING.load(Relaxed) && engine != 0 {
+                let cap = launch::mark(SHOWN_TOP.load(Relaxed) as f32) / 9.549_297;
+                let revs: f32 = rd(engine, ENGINE_REVS);
+                if cap > 0.0 && revs.is_finite() && revs > cap {
+                    wr(engine, ENGINE_REVS, cap);
+                }
             }
         }
     }
@@ -1033,7 +1076,7 @@ fn hud_line() -> String {
     };
     let refused = ms().saturating_sub(REFUSED_AT.load(Relaxed)) < 600 && REFUSED_AT.load(Relaxed) != 0;
     format!(
-        "{} {} {} {:.3} {} {} {} {} {} {:.0} {} {:.2}",
+        "{} {} {} {:.3} {} {} {} {} {} {:.0} {} {:.2} {} {}",
         // Paused: hidden (the display fades it out as on foot).
         u8::from(in_car() && !paused()),
         u8::from(MANUAL.load(Relaxed)),
@@ -1046,7 +1089,10 @@ fn hud_line() -> String {
         drive::OVERRIDDEN.load(Relaxed),
         f32::from_bits(SHOWN_SPEED.load(Relaxed)),
         SHOWN_TOP.load(Relaxed),
-        f32::from_bits(SHOWN_THROTTLE.load(Relaxed))
+        f32::from_bits(SHOWN_THROTTLE.load(Relaxed)),
+        tc::lamp(ms()),
+        // Launch control: 0 off, 1 ready, 2 holding the revs.
+        if launch::HOLDING.load(Relaxed) { 2 } else { u8::from(launch::PERCENT.load(Relaxed) > 0) }
     )
 }
 
@@ -1165,7 +1211,7 @@ unsafe extern "C" fn engine_spun(regs: *mut Regs, drivetrain: u64) {
             return;
         }
         let gb: u64 = rd(data, 0x2a8);
-        if gb == 0 || gb != PLAYER.load(Relaxed) || CLUTCH.load(Relaxed) {
+        if gb == 0 || gb != PLAYER.load(Relaxed) || clutch_in() {
             return;
         }
         let taken = callhook::saved_xmm_f32(regs, 2);

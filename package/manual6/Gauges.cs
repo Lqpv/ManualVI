@@ -116,6 +116,10 @@ namespace Manual6
     public class GaugeState
     {
         public bool Driving, Manual, Refused, Clutch, Switched;
+        // Traction control: 0 off, 1 on, 2 holding the throttle back (its lamp flashes).
+        public int Tc;
+        // Launch control: 0 off, 1 ready, 2 holding the revs (its lamp shows then, in the TC lamp's place).
+        public int Launch;
         public string Gear = "N", Drive = "-";
         public float Rpm, Top = 7000, Speed = -1, Throttle;
         public double Trip;
@@ -126,7 +130,7 @@ namespace Manual6
         // Made-up readings that drive through the gears, for previews.
         public static GaugeState Demo(double t)
         {
-            var s = new GaugeState { Driving = true, Manual = true, Drive = "RWD", Switched = true, Top = 7000 };
+            var s = new GaugeState { Driving = true, Manual = true, Drive = "RWD", Switched = true, Top = 7000, Tc = 1 };
             int gi = (int)(t / 3) % 6;
             float up = (float)((t % 3) / 3);
             s.Gear = (gi + 1).ToString();
@@ -207,6 +211,45 @@ namespace Manual6
                 case "minimal": Minimal(g, t, s); break;
                 default: Dual(g, t, s); break;
             }
+            TcLamp(g, set.Style, s);
+        }
+
+        // Where the LAUNCH lamp goes: ending where the TC lamp ends, but after the MANUAL lamp on the sport
+        // gauge and above the speed on the digital one (beside the rpm it would cover it).
+        static RectangleF LaunchPlace(string style, float x, float y, float w, float lw, float h)
+        {
+            if (style == "sport") return new RectangleF(x, y, lw, h);
+            if (style == "digital") return new RectangleF(120, 8, lw, h);
+            return new RectangleF(x + w - lw, y, lw, h);
+        }
+
+        // The traction control lamp in the gauge's top corner: dim while on, amber and flashing while it
+        // holds the throttle back; none while off.
+        static void TcLamp(Graphics g, string style, GaugeState s)
+        {
+            if (s.Tc <= 0 && s.Launch < 2) return;
+            var size = LogicalSize(style);
+            float w = style == "minimal" ? 26 : 30, h = style == "minimal" ? 13 : 15, x, y;
+            switch (style)
+            {
+                case "digital": x = 276; y = 76; break;    // beside the rpm, under the lamps
+                case "sport": x = 82; y = 54; break;       // after the MANUAL lamp
+                case "minimal": x = 98; y = 64; break;     // under the speed
+                case "round": x = size.Width - w - 16; y = 16; break;
+                default: x = size.Width - w - 14; y = 10; break;
+            }
+            bool on = s.Tc >= 2 && (s.Ms / 120) % 2 == 0;
+            if (s.Launch >= 2)
+            {
+                // Holding the revs: a green LAUNCH lamp, wider, ending where the TC lamp ends.
+                float lw = w * 2.2f;
+                bool lit = (s.Ms / 250) % 2 == 0;
+                using (var f = Fnt(h * 0.62f, true))
+                    Pill(g, LaunchPlace(style, x, y, w, lw, h), "LAUNCH", lit ? Color.FromArgb(110, 230, 140) : Color.FromArgb(150, 40, 120, 70), Ink, f);
+                return;
+            }
+            using (var f = Fnt(h * 0.68f, true))
+                Pill(g, new RectangleF(x, y, w, h), "TC", on ? Color.FromArgb(255, 170, 40) : Color.FromArgb(150, 70, 70, 80), on ? Ink : Color.FromArgb(200, 255, 255, 255), f);
         }
 
         // ---- Pieces ---------------------------------------------------------------------------------------

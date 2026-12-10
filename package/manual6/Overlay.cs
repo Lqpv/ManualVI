@@ -139,6 +139,8 @@ namespace Manual6
             target.Speed = f.Length >= 10 ? F(f[9]) : -1;
             if (f.Length >= 11 && F(f[10]) > 1000) target.Top = F(f[10]);
             target.Throttle = f.Length >= 12 ? F(f[11]) : 0;
+            target.Tc = f.Length >= 13 ? (int)F(f[12]) : 0;
+            target.Launch = f.Length >= 14 ? (int)F(f[13]) : 0;
         }
 
         void Tick()
@@ -153,7 +155,7 @@ namespace Manual6
             if (menu != null) menuOpen = menu.Tick(now, dt, set);
             float k = 1 - (float)Math.Exp(-dt * 14);
             shown.Driving = target.Driving; shown.Manual = target.Manual; shown.Gear = target.Gear; shown.Refused = target.Refused;
-            shown.Clutch = target.Clutch; shown.Drive = target.Drive; shown.Switched = target.Switched; shown.Top = target.Top; shown.Ms = now;
+            shown.Clutch = target.Clutch; shown.Drive = target.Drive; shown.Switched = target.Switched; shown.Top = target.Top; shown.Ms = now; shown.Tc = target.Tc; shown.Launch = target.Launch;
             shown.Rpm += (target.Rpm - shown.Rpm) * k;
             shown.Speed = target.Speed < 0 ? -1 : (shown.Speed < 0 ? target.Speed : shown.Speed + (target.Speed - shown.Speed) * k);
             shown.Throttle += (target.Throttle - shown.Throttle) * k;

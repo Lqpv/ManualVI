@@ -37,6 +37,12 @@ pub enum Nav {
 enum Row {
     Drive,
     Manual,
+    /// Traction control's level (menu.ini `tc=`, 0 off to 3 high).
+    Tc,
+    /// The black bars above and below the picture (menu.ini `bars=0`: removed).
+    Bars,
+    /// Launch control's revs (menu.ini `launch=`, percent of the top; 0 off).
+    Launch,
     /// Opens the performance page: the panel on / off, and a reset of the figures.
     Perf,
     PerfShow,
@@ -62,7 +68,7 @@ enum Row {
     MenuY,
 }
 
-const MAIN: [Row; 5] = [Row::Drive, Row::Manual, Row::Perf, Row::Gauge, Row::Menu];
+const MAIN: [Row; 8] = [Row::Drive, Row::Manual, Row::Tc, Row::Launch, Row::Perf, Row::Bars, Row::Gauge, Row::Menu];
 const PERF: [Row; 2] = [Row::PerfShow, Row::PerfReset];
 const MENU_ROWS: [Row; 5] = [Row::MenuLang, Row::MenuSize, Row::MenuPlace, Row::MenuX, Row::MenuY];
 /// The moves' range in steps; a step is half a percent of the screen (Gauges.cs, Menu.cs).
@@ -204,7 +210,26 @@ fn cycle(i: usize, n: usize, dir: i32) -> usize {
 
 impl Menu {
     fn new() -> Self {
-        Self::with(Ini::load("gauge.ini"), Ini::load("menu.ini"))
+        let m = Self::with(Ini::load("gauge.ini"), Ini::load("menu.ini"));
+        manual_gearbox::tc::LEVEL.store(m.tc_level(), Relaxed);
+        manual_gearbox::letterbox::REMOVE.store(!m.bars(), Relaxed);
+        manual_gearbox::launch::PERCENT.store(m.launch(), Relaxed);
+        m
+    }
+
+    /// The black bars shown (the game's own; the default).
+    fn bars(&self) -> bool {
+        self.look.get("bars") != Some("0")
+    }
+
+    /// Launch control's revs in percent of the top (one of its steps; 0 off).
+    fn launch(&self) -> u8 {
+        let v = self.look.get("launch").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+        if manual_gearbox::launch::STEPS.contains(&v) { v } else { 0 }
+    }
+
+    fn tc_level(&self) -> u8 {
+        self.look.get("tc").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0).min(manual_gearbox::tc::MAX_LEVEL)
     }
 
     fn with(gauge: Ini, look: Ini) -> Self {
@@ -290,6 +315,34 @@ impl Menu {
                 return;
             }
             Row::Gauge | Row::Menu | Row::Perf => return,
+            Row::Launch => {
+                let steps = &manual_gearbox::launch::STEPS;
+                let i = steps.iter().position(|s| *s == self.launch()).unwrap_or(0) as i32;
+                let n = steps.len() as i32;
+                let next = if wrap && i + dir >= n { 0 } else { (i + dir).clamp(0, n - 1) };
+                let v = steps[next as usize];
+                self.look.set("launch", &v.to_string());
+                self.look_dirty = true;
+                manual_gearbox::launch::PERCENT.store(v, Relaxed);
+                tracing::info!(percent = v, "manual6: launch control (menu)");
+                return;
+            }
+            Row::Bars => {
+                let shown = !self.bars();
+                self.look.set("bars", if shown { "1" } else { "0" });
+                self.look_dirty = true;
+                manual_gearbox::letterbox::REMOVE.store(!shown, Relaxed);
+                return;
+            }
+            Row::Tc => {
+                let (now, max) = (i32::from(self.tc_level()), i32::from(manual_gearbox::tc::MAX_LEVEL));
+                let next = if wrap && now + dir > max { 0 } else { (now + dir).clamp(0, max) };
+                self.look.set("tc", &next.to_string());
+                self.look_dirty = true;
+                manual_gearbox::tc::LEVEL.store(next as u8, Relaxed);
+                tracing::info!(level = next, "manual6: traction control (menu)");
+                return;
+            }
             Row::PerfShow => {
                 let on = self.gauge.get("perf") != Some("0");
                 self.gauge.set("perf", if on { "0" } else { "1" });
@@ -370,7 +423,7 @@ impl Menu {
     fn write_state(&self) {
         let (wanted, own) = (drive::WANTED.load(Relaxed), drive::OWN.load(Relaxed));
         let text = format!(
-            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\n",
+            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\ntc={}\r\nbars={}\r\nlaunch={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\n",
             u8::from(self.open),
             format!("{:?}", self.page).to_lowercase(),
             self.sel,
@@ -379,6 +432,9 @@ impl Menu {
             if wanted == own { drive::STOCK } else { wanted },
             drive::name(own),
             u8::from(manual_gearbox::manual_on()),
+            self.tc_level(),
+            u8::from(self.bars()),
+            self.launch(),
             self.gauge.place().map_or("custom", |i| PLACES[i]),
             self.lang(),
             MENU_PLACES[self.look.pick("place", &MENU_PLACES, 0)],
@@ -519,6 +575,8 @@ pub fn start() {
         })
         .unwrap_or(0x24);
     TOGGLE_KEY.store(toggle, Relaxed);
+    // menu.ini's settings for the mod (traction control) from the start, before the menu is ever opened.
+    with_menu(|m| tracing::info!(level = m.tc_level(), "manual6: traction control"));
     tracing::info!(key = format_args!("{toggle:#x}"), "manual6: menu key (and R1 + Left on the pad)");
     let keys = KEYS;
     let _ = std::thread::Builder::new().name("manual6-menu".into()).spawn(move || {
@@ -527,6 +585,8 @@ pub fn start() {
         let mut held: [Option<(Instant, Instant)>; 7] = [None; 7];
         loop {
             std::thread::sleep(Duration::from_millis(30));
+            // The black bars as asked (once the title's image is known; nothing to do when they already are).
+            manual_gearbox::letterbox::sync();
             let now = Instant::now();
             // SAFETY: plain queries.
             let front = unsafe {
@@ -594,6 +654,12 @@ pub fn start() {
 mod tests {
     use super::*;
 
+    /// The tests that open and close a menu share its flag (OPEN): one at a time.
+    fn turn() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn gauge(text: &str) -> Ini {
         Ini { name: "gauge.ini", lines: text.lines().map(str::to_owned).collect() }
     }
@@ -606,6 +672,7 @@ mod tests {
 
     #[test]
     fn gauge_ini_keeps_what_it_does_not_know() {
+        let _turn = turn();
         let mut g = gauge("; a comment\nstyle=round\nx=0.3\ny=0.4\nsize=1.2\nopacity=0.7");
         assert_eq!(g.pick("style", &STYLES, 0), 1);
         assert_eq!(g.percent("size", SIZE, 100), 120);
@@ -620,6 +687,7 @@ mod tests {
 
     #[test]
     fn rows_change_and_stop_at_their_ends() {
+        let _turn = turn();
         let mut m = menu(true, Page::Gauge, "size=1.5\nopacity=0.3\nstyle=minimal");
         m.change(Row::Size, 1, false);
         m.change(Row::Size, 1, false);
@@ -647,6 +715,10 @@ mod tests {
 
     #[test]
     fn r1_and_left_open_and_close_and_keep_their_buttons() {
+        let _turn = turn();
+        // Another test may have left the shared flag open (its menu's press sets it).
+        OPEN.store(false, Relaxed);
+        *MENU.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);
         assert_eq!(pad(RB, at(0)), 0, "R1 alone reaches the game");
@@ -669,6 +741,7 @@ mod tests {
 
     #[test]
     fn the_cars_own_layout_is_not_offered() {
+        let _turn = turn();
         use drive::{ALL, FRONT, REAR, STOCK, step};
         assert_eq!(step(STOCK, 1, REAR), ALL);
         assert_eq!(step(ALL, 1, REAR), FRONT);
@@ -680,6 +753,7 @@ mod tests {
 
     #[test]
     fn the_selection_wraps_and_the_gauge_has_its_page() {
+        let _turn = turn();
         let mut m = menu(false, Page::Main, "");
         m.press(Nav::Down);
         assert_eq!(m.sel, 0, "closed: nothing moves");

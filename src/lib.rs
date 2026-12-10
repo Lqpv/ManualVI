@@ -255,7 +255,13 @@ unsafe extern "system" fn get_state(slot: u32, state: *mut XINPUT_STATE) -> u32 
     let bits = to_bits(pad.wButtons);
     let (lt, rt) = (f32::from(pad.bLeftTrigger) / 255.0, f32::from(pad.bRightTrigger) / 255.0);
     let lx = f32::from(pad.sThumbLX) / 32767.0;
-    let Some(out) = filter(slot as i32, bits, lt, rt, lx) else { return result };
+    let Some((out, lt_out, rt_out)) = filter(slot as i32, bits, lt, rt, lx) else { return result };
+    if rt_out < rt {
+        pad.bRightTrigger = (rt_out * 255.0).round() as u8;
+    }
+    if lt_out < lt {
+        pad.bLeftTrigger = (lt_out * 255.0).round() as u8;
+    }
     let taken = to_xinput(bits & !out);
     let given = to_xinput(out & !bits);
     pad.wButtons = (pad.wButtons & !taken) | given;
@@ -351,8 +357,9 @@ unsafe extern "system" fn key_state(vk: i32) -> i16 {
 }
 
 /// The gearbox's filter for one pad's reading (`source`: an XInput slot, or 100 + a PlayStation pad):
-/// only the pad used last counts. Returns the buttons the game gets.
-fn filter(source: i32, bits: u32, lt: f32, rt: f32, lx: f32) -> Option<u32> {
+/// only the pad used last counts. Returns the buttons the game gets and its LT and RT (launch control's and
+/// traction control's).
+fn filter(source: i32, bits: u32, lt: f32, rt: f32, lx: f32) -> Option<(u32, f32, f32)> {
     let busy = bits != 0 || lt > 0.03 || rt > 0.03;
     let active = ACTIVE.load(Relaxed);
     if busy && active != source {
@@ -364,7 +371,14 @@ fn filter(source: i32, bits: u32, lt: f32, rt: f32, lx: f32) -> Option<u32> {
     let now = Instant::now();
     // The menu's buttons while it is open: neither the gearbox nor the game gets them.
     let hidden = menu::pad(bits, now);
-    Some(manual_gearbox::filter_pad(bits & !hidden, lt, rt, now) & !hidden)
+    // Traction control eases RT back while the driven wheels spin (never more than the driver's); the
+    // gearbox sees what the game gets.
+    // Launch control first: while it holds the revs the game gets no LT and an RT that keeps them.
+    let (lt, rt) = manual_gearbox::launch_triggers(lt, rt);
+    // LT held with it is a burnout: traction control steps aside then.
+    manual_gearbox::tc::BRAKE_HELD.store(lt > manual_gearbox::tc::BRAKE_AT, Relaxed);
+    let rt = rt * manual_gearbox::throttle_share();
+    Some((manual_gearbox::filter_pad(bits & !hidden, lt, rt, now) & !hidden, lt, rt))
 }
 
 /// larp reads DualSense / DualShock 4 pads itself, from their HID reports (`CreateFileW` on the pad,
@@ -501,7 +515,13 @@ mod sony {
         bits |= HAT.get(usize::from(report[buttons] & 0x0F)).copied().unwrap_or(0);
         let (lt, rt) = (f32::from(report[triggers]) / 255.0, f32::from(report[triggers + 1]) / 255.0);
         let lx = (f32::from(report[stick]) - 128.0) / 127.0;
-        let Some(out) = filter(100 + pad as i32, bits, lt, rt, lx) else { return };
+        let Some((out, lt_out, rt_out)) = filter(100 + pad as i32, bits, lt, rt, lx) else { return };
+        if rt_out < rt {
+            report[triggers + 1] = (rt_out * 255.0).round() as u8;
+        }
+        if lt_out < lt {
+            report[triggers] = (lt_out * 255.0).round() as u8;
+        }
         let (taken, given) = (bits & !out, out & !bits);
         if taken & DPAD != 0 {
             report[buttons] = (report[buttons] & 0xF0) | 8;
