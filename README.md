@@ -66,7 +66,7 @@ GPL-3.0 وتظل تحتها.
 ## English
 
 A manual 6-speed gearbox mod for **larp** (GTA VI, Xbox build **1.0.2.1**), loaded as a DLL from `Larp\mods`,
-like the menus. Based on Manual 6, with extra driving fixes and a gear display.
+like the menus. with extra driving fixes and a gear display.
 
 ## The ManualVI app
 
