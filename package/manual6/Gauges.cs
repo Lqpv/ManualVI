@@ -28,6 +28,8 @@ namespace Manual6
         public int Dx, Dy;
         public const float Nudge = 0.005f;
         public bool Show = true;
+        // The performance panel beside the gauge (Perf.cs).
+        public bool Perf = true;
 
         public static string FilePath
         {
@@ -64,6 +66,7 @@ namespace Manual6
                     else if (k == "place" && (Array.IndexOf(Anchors, v) >= 0 || v == "custom")) g.Anchor = v;
                     else if (k == "units" && Array.IndexOf(UnitNames, v) >= 0) g.Units = v;
                     else if (k == "show") g.Show = v != "0";
+                    else if (k == "perf") g.Perf = v != "0";
                 }
                 // Files from before "place": a dragged gauge kept its X and Y.
                 if (!seenPlace && seenXY && g.X >= 0 && g.Y >= 0) g.Anchor = "custom";
@@ -83,7 +86,7 @@ namespace Manual6
                     "style=" + Style, "theme=" + Theme, "place=" + Anchor,
                     "x=" + X.ToString("0.####", c), "y=" + Y.ToString("0.####", c),
                     "size=" + Size.ToString("0.##", c), "opacity=" + Opacity.ToString("0.##", c),
-                    "units=" + Units, "show=" + (Show ? "1" : "0"), "dx=" + Dx, "dy=" + Dy });
+                    "units=" + Units, "show=" + (Show ? "1" : "0"), "dx=" + Dx, "dy=" + Dy, "perf=" + (Perf ? "1" : "0") });
             }
             catch { }
         }

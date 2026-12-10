@@ -46,6 +46,7 @@ namespace Manual6
         float fade;
         long lastTick, lastTop, lastSettings;
         MenuOverlay menu;
+        PerfOverlay perf;
         bool menuOpen;
 
         protected override CreateParams CreateParams
@@ -80,10 +81,14 @@ namespace Manual6
                 string menuFile = string.IsNullOrEmpty(file) ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), "manual6-menu.txt");
                 menu = new MenuOverlay(menuFile, screen, dpi);
                 menu.Show();
+                // The performance panel's figures beside them too (manual6-perf.txt).
+                string perfFile = string.IsNullOrEmpty(file) ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), "manual6-perf.txt");
+                perf = new PerfOverlay(perfFile, screen);
+                perf.Show();
                 timer.Start();
                 Tick();
             };
-            FormClosed += delegate { if (menu != null) menu.Close(); };
+            FormClosed += delegate { if (menu != null) menu.Close(); if (perf != null) perf.Close(); };
         }
 
         float GaugeScale { get { return dpi * set.Size; } }
@@ -158,6 +163,10 @@ namespace Manual6
             bool gaugePage = menu != null && menu.GaugePage;
             bool want = (target.Driving && set.Show) || gaugePage;
             fade += ((want ? 1f : 0f) - fade) * (1 - (float)Math.Exp(-dt * 8));
+            // The performance panel: with the gauge while driving (when on), and on the menu's performance page.
+            bool perfPage = menu != null && menu.PerfPage;
+            if (perf != null)
+                perf.Tick(now, dt, (target.Driving && set.Show && set.Perf) || perfPage, Bounds, GaugeScale, set, menu != null ? menu.Lang : "ar");
             if (fade < 0.01f && !want) { Present(null); return; }
             // Back on top of the game four times a second: a borderless full-screen game puts itself above us.
             if (now - lastTop >= 250)

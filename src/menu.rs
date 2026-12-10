@@ -37,6 +37,10 @@ pub enum Nav {
 enum Row {
     Drive,
     Manual,
+    /// Opens the performance page: the panel on / off, and a reset of the figures.
+    Perf,
+    PerfShow,
+    PerfReset,
     /// Opens the gauge's page.
     Gauge,
     /// Opens the menu's own page.
@@ -58,7 +62,8 @@ enum Row {
     MenuY,
 }
 
-const MAIN: [Row; 4] = [Row::Drive, Row::Manual, Row::Gauge, Row::Menu];
+const MAIN: [Row; 5] = [Row::Drive, Row::Manual, Row::Perf, Row::Gauge, Row::Menu];
+const PERF: [Row; 2] = [Row::PerfShow, Row::PerfReset];
 const MENU_ROWS: [Row; 5] = [Row::MenuLang, Row::MenuSize, Row::MenuPlace, Row::MenuX, Row::MenuY];
 /// The moves' range in steps; a step is half a percent of the screen (Gauges.cs, Menu.cs).
 const NUDGE: i32 = 80;
@@ -79,6 +84,7 @@ const MENU_SIZE: (i32, i32) = (70, 150);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Main,
+    Perf,
     Gauge,
     Menu,
 }
@@ -208,6 +214,7 @@ impl Menu {
     fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Main => &MAIN,
+            Page::Perf => &PERF,
             Page::Gauge => &GAUGE,
             Page::Menu => &MENU_ROWS,
         }
@@ -217,6 +224,7 @@ impl Menu {
         let rows = self.rows();
         let row = rows[self.sel.min(rows.len() - 1)];
         let opens = match row {
+            Row::Perf => Some(Page::Perf),
             Row::Gauge => Some(Page::Gauge),
             Row::Menu => Some(Page::Menu),
             _ => None,
@@ -230,7 +238,11 @@ impl Menu {
                 self.sel = 0;
             }
             Nav::Back if self.open && self.page != Page::Main => {
-                let from = if self.page == Page::Gauge { Row::Gauge } else { Row::Menu };
+                let from = match self.page {
+                    Page::Perf => Row::Perf,
+                    Page::Gauge => Row::Gauge,
+                    _ => Row::Menu,
+                };
                 self.page = Page::Main;
                 self.sel = MAIN.iter().position(|r| *r == from).unwrap_or(0);
             }
@@ -277,7 +289,18 @@ impl Menu {
                 manual_gearbox::set_manual(!manual_gearbox::manual_on());
                 return;
             }
-            Row::Gauge | Row::Menu => return,
+            Row::Gauge | Row::Menu | Row::Perf => return,
+            Row::PerfShow => {
+                let on = self.gauge.get("perf") != Some("0");
+                self.gauge.set("perf", if on { "0" } else { "1" });
+                self.gauge_dirty = true;
+                return;
+            }
+            Row::PerfReset => {
+                manual_gearbox::perf::reset();
+                tracing::info!("manual6: performance figures reset (menu)");
+                return;
+            }
             Row::MenuLang => {
                 let next = LANGS[cycle(LANGS.iter().position(|l| *l == self.lang()).unwrap_or(0), LANGS.len(), dir)];
                 self.look.set("lang", next);

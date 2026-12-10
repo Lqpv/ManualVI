@@ -41,11 +41,13 @@
 
 ### المميزات
 
-- **عداد القير**: عداد فوق اللعبة وأنت سايق، فيه القير والسرعة (تقريبية) والـ rpm والبنزين ونوع الدفع، ويشتغل
-  مع ملء الشاشة. شكله ولونه وحجمه ووضوحه ومكانه ووحدة السرعة تغيّرها من صفحة العداد في المنيو أو في البرنامج. يطلع وأنت راكب سيارة ويختفي لما تنزل (للحين
+- **عداد القير**: عداد فوق اللعبة وأنت سايق، فيه القير والسرعة (الحقيقية من فيزياء اللعبة) والـ rpm والبنزين ونوع الدفع، ويشتغل
+  مع ملء الشاشة. شكله ولونه وحجمه ووضوحه ومكانه ووحدة السرعة تغيّرها من صفحة العداد في المنيو أو في البرنامج. يطلع وأنت راكب سيارة ويختفي لما تنزل أو توقف اللعبة (للحين
   ممكن يرمش أحياناً أو يتأخر في الاختفاء، وبنصلحه في تحديث جاي).
 - **المنيو داخل اللعبة** (R1 + ← أو Home): نوع الدفع، وتشغيل القير العادي وإطفاؤه، وزر "إعدادات العداد" يفتح صفحة
   العداد، وزر "إعدادات المنيو" فيه لغة المنيو (عربي أو إنجليزي) ومكانه (يسار، بالنص، يمين) وحجمه (✕ أو Enter يدخل، ○ أو Esc يرجع). وهو مفتوح، أزراره ما توصل للعبة (ما يطلع الجوال).
+- **الأداء** (من المنيو): لوحة جنب العداد فيها وقت 0-100 كم/س (أو 0-60 ميل/س) من الوقوف مع أفضل وقت، وأعلى
+  سرعة، وقوة G الحين وأعلى قيمة. تشغّلها وتطفيها وتصفّر أرقامها من صفحة الأداء في المنيو.
 - **تبديل نوع الدفع** (من المنيو): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
   يطلع في العداد تحت الـ rpm: رمادي إذا هو الأصلي، وأزرق إذا أنت غيّرته. يرجع للأصلي إذا اخترت الأصلي أو ركبت
   سيارة ثانية. وأنت مغيّره، ممكن السيارات اللي من نفس موديلك في الشارع تمشي بنفس الدفع.
@@ -103,12 +105,14 @@ If Windows shows "Windows protected your PC", press **More info**, then **Run an
 
 Works with XInput pads and with DualSense / DualShock 4 pads that larp reads itself (USB or Bluetooth).
 
-- **Gear gauge**: drawn over the game (full screen too) while you drive: gear, speed (an estimate), rpm, throttle
-  and drive layout. Style, colours, size, opacity, place and speed unit are set on the menu's gauge page or the app's. It shows in a car and hides on foot (it may
+- **Gear gauge**: drawn over the game (full screen too) while you drive: gear, speed (the real one, from the game's physics), rpm, throttle
+  and drive layout. Style, colours, size, opacity, place and speed unit are set on the menu's gauge page or the app's. It shows in a car and hides on foot or while the game is paused (it may
   still flicker now and then or hide late; a later update will fix that). `MANUAL6_OVERLAY=0` turns it off.
 - **In-game menu** (R1 + ← or Home): drive layout, manual gearbox on / off, "Gauge Settings", which opens the
   gauge's page, and "Menu Settings": the menu's language (Arabic or English), place (left, centre, right) and size (A / ✕ or Enter opens, B / ○ or Escape goes back). While it is open its buttons do not reach the game
   (no phone).
+- **Performance** (in the menu): a panel by the gauge with the time from a standstill to 100 km/h (or 60 mph) and
+  the best, the top speed, and the G force now and its peak. Turned on / off and reset on the menu's Performance page.
 - **Drive layout** (in the menu): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the
   rpm (grey: the car's own, blue: switched). Back to the car's own with stock or when you drive another car.
   Cars of the same model nearby may drive the same way while it is switched. `MANUAL6_MENU_KEY` sets another menu

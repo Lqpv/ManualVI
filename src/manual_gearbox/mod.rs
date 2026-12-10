@@ -52,6 +52,7 @@ use std::time::{Duration, Instant};
 
 mod hook;
 pub(crate) mod drive;
+pub(crate) mod perf;
 use hook::Regs;
 use hook as callhook;
 
@@ -143,8 +144,111 @@ static SHOWN_RPM: AtomicU32 = AtomicU32::new(0);
 static SHOWN_TOP: AtomicU32 = AtomicU32::new(0);
 static SHOWN_THROTTLE: AtomicU32 = AtomicU32::new(0);
 static SHOWN_SPEED: AtomicU32 = AtomicU32::new(0xbf80_0000); // -1.0
-/// A car wheel's rolling radius (m), for the display's speed: an estimate, the game's own is not read.
+/// A car wheel's rolling radius (m), for the display's speed when the car's own is not there: an estimate.
 const WHEEL_RADIUS: f32 = 0.34;
+/// The car's physical body (its record in the game's entity tables): one of these two classes (vtables,
+/// from the image's base), `0x5e0` long, its car at `+8` (low 4 bits flags) and its velocity (m/s, x y z
+/// floats) at `+0x80`.
+const BODY_VTABLES: [u64; 2] = [0x65431d0, 0x6545240];
+const BODY_SIZE: u64 = 0x5e0;
+const BODY_VELOCITY: u64 = 0x80;
+/// The entity tables: a `lea rdx, [rip + tables]` at `+5` of this code (checked first), a table of 0x238
+/// bytes for each entity kind (the handle's bits 17..21); an entity's handle at `+0x9c`, its kind at `+0x30`.
+const TABLES_CODE: usize = 0x50bb780;
+const TABLES_BYTES: [u8; 12] = [0xb8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8d, 0x15, 0x24, 0x3c, 0xb0, 0x05];
+/// Where the display's speed came from last (0 none, 1 the body's velocity, 2 the wheels' estimate): logged
+/// when it changes.
+static SPEED_SOURCE: AtomicU32 = AtomicU32::new(0);
+
+/// A read that fails instead of faulting (memory that may be gone).
+fn peek<T: Copy + Default>(at: u64) -> Option<T> {
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    if !pointer_ok(at & !7) {
+        return None;
+    }
+    let mut v = T::default();
+    let mut got = 0usize;
+    let size = std::mem::size_of::<T>();
+    // SAFETY: into our own value, at most its size.
+    let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), at as *const _, (&raw mut v).cast(), size, &mut got) };
+    (ok != 0 && got == size).then_some(v)
+}
+
+/// The physical body of the entity `car` (its record in the entity tables), checked: its class, size and car.
+fn body_of(car: u64) -> Option<u64> {
+    let base = BASE.load(Relaxed) as u64;
+    let code: [u8; 12] = peek(base + TABLES_CODE as u64)?;
+    if code != TABLES_BYTES {
+        return None;
+    }
+    let tables = (base + TABLES_CODE as u64 + 12).wrapping_add(peek::<i32>(base + TABLES_CODE as u64 + 8)? as i64 as u64);
+    let handle: u32 = peek(car + 0x9c)?;
+    if handle & 0x3e_0000 != 0x4_0000 {
+        return None; // not a vehicle
+    }
+    let table = tables + u64::from((handle >> 17) & 31) * 0x238;
+    let (capacity, width): (u32, u32) = (peek(table + 0x10)?, peek(table + 0x14)?);
+    let index = u64::from(handle & 0x1_ffff);
+    let slot: u8 = peek(table + 0x66)?;
+    if capacity == 0 || capacity > 0x2_0000 || width == 0 || width > 256 || index >= u64::from(capacity) || u32::from(slot) >= width {
+        return None;
+    }
+    let map: u64 = peek(table + 0x20)?;
+    let at: u16 = peek(map + (index * u64::from(width) + u64::from(slot)) * 2)?;
+    if at == u16::MAX {
+        return None;
+    }
+    let arrays: u64 = peek(table + 0x30)?;
+    let (array, stride): (u64, u64) = (peek(arrays + u64::from(slot) * 16)?, peek(arrays + u64::from(slot) * 16 + 8)?);
+    if stride != BODY_SIZE || !pointer_ok(array) {
+        return None;
+    }
+    let body = array + u64::from(at) * stride;
+    let vt: u64 = peek(body)?;
+    let owner: u64 = peek(body + 8)?;
+    (BODY_VTABLES.iter().any(|&v| vt == base + v) && owner & !15 == car).then_some(body)
+}
+
+/// The game's pause flag: `cmp byte [rip + flag], 0` at this code (checked first), set while the game
+/// is paused (its pause menu).
+const PAUSE_CODE: usize = 0x4f7b6a0;
+const PAUSE_BYTES: [u8; 11] = [0x80, 0x3d, 0xd1, 0xab, 0x4c, 0x02, 0x00, 0x0f, 0x95, 0xc0, 0xc3];
+
+/// Whether the game is paused (false when the flag cannot be found).
+pub fn paused() -> bool {
+    let base = BASE.load(Relaxed) as u64;
+    if base == 0 || peek::<[u8; 11]>(base + PAUSE_CODE as u64) != Some(PAUSE_BYTES) {
+        return false;
+    }
+    let Some(disp) = peek::<i32>(base + PAUSE_CODE as u64 + 2) else { return false };
+    let flag = (base + PAUSE_CODE as u64 + 7).wrapping_add(disp as i64 as u64);
+    peek::<u8>(flag).is_some_and(|v| v != 0)
+}
+
+/// The car entity of a drivetrain: `[drivetrain + 8]` is its wheels' holder (`+0x2e8` the wheels, see
+/// drive.rs), and each wheel names its car entity at `+0x1160`.
+fn car_of(drivetrain: u64) -> Option<u64> {
+    let holder: u64 = peek(drivetrain + 8)?;
+    let wheel: u64 = peek(holder + 0x2e8)?;
+    let car: u64 = peek(wheel + 0x1160)?;
+    pointer_ok(car).then_some(car)
+}
+
+/// The real speed of the drivetrain's car (km/h), from its body's velocity; `None` when it cannot be found
+/// or is not sane.
+fn body_speed(drivetrain: u64) -> Option<f32> {
+    let body = body_of(car_of(drivetrain)?)?;
+    let v: [f32; 3] = peek(body + BODY_VELOCITY)?;
+    let mps = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if !mps.is_finite() || mps >= 180.0 {
+        return None;
+    }
+    // The performance figures (0-100, top speed, G) from the same reading.
+    perf::sample(body, START.elapsed().as_secs_f64(), v);
+    Some(mps * 3.6)
+}
+
 static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
 
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -701,7 +805,26 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
                 0.0
             }
         };
-        let speed = if ratio.abs() > 0.05 && drive.is_finite() { (drive / ratio).abs() * WHEEL_RADIUS * 3.6 } else { -1.0 };
+        let estimate = if ratio.abs() > 0.05 && drive.is_finite() { (drive / ratio).abs() * WHEEL_RADIUS * 3.6 } else { -1.0 };
+        let real = body_speed(rsi);
+        let (speed, source) = match real {
+            Some(kmh) => (kmh, 1),
+            None if estimate >= 0.0 => (estimate, 2),
+            None => (-1.0, 0),
+        };
+        if SPEED_SOURCE.swap(source, Relaxed) != source {
+            let car = car_of(rsi).unwrap_or(0);
+            tracing::info!(
+                source = ["none", "car body", "wheel estimate"][source as usize],
+                kmh = speed,
+                estimate,
+                car = format_args!("{car:#x}"),
+                kind = peek::<u8>(car + 0x30).unwrap_or(255),
+                handle = format_args!("{:#x}", peek::<u32>(car + 0x9c).unwrap_or(0)),
+                body = format_args!("{:#x}", body_of(car).unwrap_or(0)),
+                "manual6: display speed"
+            );
+        }
         SHOWN_SPEED.store(speed.min(999.0).to_bits(), Relaxed);
     }
     let against = player && *RT_THROTTLE && drive < -AGAINST && b.engaged >= b.first && triggers[1] > 0.05 && triggers[0] < 0.05;
@@ -911,7 +1034,8 @@ fn hud_line() -> String {
     let refused = ms().saturating_sub(REFUSED_AT.load(Relaxed)) < 600 && REFUSED_AT.load(Relaxed) != 0;
     format!(
         "{} {} {} {:.3} {} {} {} {} {} {:.0} {} {:.2}",
-        u8::from(in_car()),
+        // Paused: hidden (the display fades it out as on foot).
+        u8::from(in_car() && !paused()),
         u8::from(MANUAL.load(Relaxed)),
         gear,
         f32::from_bits(SHOWN_REVS.load(Relaxed)),
@@ -932,8 +1056,15 @@ pub(crate) fn hud_thread(path: std::path::PathBuf) {
     let _ = std::thread::Builder::new().name("victory-manual-hud".into()).spawn(move || {
         let mut last = String::new();
         let mut was_in = false;
+        let mut was_paused = false;
+        let mut last_perf = String::new();
         loop {
             std::thread::sleep(Duration::from_millis(100));
+            let now_paused = paused();
+            if now_paused != was_paused {
+                was_paused = now_paused;
+                tracing::info!(paused = now_paused, "manual6: game paused");
+            }
             let now_in = in_car();
             if now_in != was_in {
                 was_in = now_in;
@@ -943,6 +1074,16 @@ pub(crate) fn hud_thread(path: std::path::PathBuf) {
                     seated = SEATED.load(Relaxed),
                     "manual6: display in car"
                 );
+            }
+            // The performance figures beside the line, for the display's panel.
+            let perf_text = perf::text();
+            if perf_text != last_perf {
+                let file = path.with_file_name("manual6-perf.txt");
+                let tmp = file.with_extension("tmp");
+                if std::fs::write(&tmp, &perf_text).is_ok() {
+                    let _ = std::fs::rename(&tmp, &file);
+                }
+                last_perf = perf_text;
             }
             let line = hud_line();
             if line != last {
@@ -1396,6 +1537,20 @@ unsafe fn install_rt_throttle(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peek_reads_or_says_no() {
+        let v: u64 = 0x1122_3344_5566_7788;
+        assert_eq!(peek::<u64>(&raw const v as u64), Some(v));
+        assert_eq!(peek::<u64>(0), None);
+        // Reserved, never committed: no fault, just None.
+        let free = unsafe {
+            use windows_sys::Win32::System::Memory::{MEM_RESERVE, PAGE_NOACCESS, VirtualAlloc};
+            VirtualAlloc(std::ptr::null(), 0x1000, MEM_RESERVE, PAGE_NOACCESS)
+        } as u64;
+        assert_eq!(peek::<u64>(free), None);
+        assert_eq!(body_speed(0x1000_0000), None);
+    }
 
     fn gearbox() -> Box_ {
         // Reverse at 0, first at 1, six forward gears (0..=6).

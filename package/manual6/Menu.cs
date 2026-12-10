@@ -44,6 +44,9 @@ namespace Manual6
         public bool IsOpen { get { return Get("open") == "1"; } }
         // On the gauge's page: the gauge is shown there even on foot, to see the changes.
         public bool GaugePage { get { return IsOpen && Get("page") == "gauge"; } }
+        public bool PerfPage { get { return IsOpen && Get("page") == "perf"; } }
+        // The menu's language, for the performance panel too.
+        public string Lang { get { return lang; } }
 
         protected override CreateParams CreateParams
         {
@@ -137,6 +140,9 @@ namespace Manual6
                 case "place": return L("المكان", "Position");
                 case "units": return L("وحدة السرعة", "Speed unit");
                 case "gauge": return L("إعدادات العداد", "Gauge Settings");
+                case "perf": return L("الأداء", "Performance");
+                case "perfshow": return L("لوحة الأداء", "Performance panel");
+                case "perfreset": return L("تصفير الأرقام", "Reset the figures");
                 case "menu": return L("إعدادات المنيو", "Menu Settings");
                 case "menulang": return L("لغة المنيو", "Menu language");
                 case "menuplace": return L("المكان", "Position");
@@ -152,9 +158,10 @@ namespace Manual6
         string Section(string row)
         {
             bool place = row == "place" || row == "gaugex" || row == "gaugey" || row == "menuplace" || row == "menux" || row == "menuy";
+            if (Get("page") == "perf") return L("الأداء: 0-100، أعلى سرعة، G", "Performance: 0-100, top speed, G");
             if (Get("page") == "gauge") return place ? L("مكان العداد", "Gauge Position") : L("إعدادات العداد", "Gauge Settings");
             if (Get("page") == "menu") return place ? L("مكان المنيو", "Menu Position") : L("إعدادات المنيو", "Menu Settings");
-            return row == "drive" || row == "manual" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
+            return row == "drive" || row == "manual" || row == "perf" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
         }
 
         string Value(string row, GaugeSettings set)
@@ -206,7 +213,10 @@ namespace Manual6
                     return L("تحت يمين", "Bottom right");
                 case "units": return set.Units == "mph" ? L("ميل/س", "mph") : L("كم/س", "km/h");
                 case "gauge":
+                case "perf":
                 case "menu": return Ar ? "‹" : "›";
+                case "perfshow": return set.Perf ? L("شغّال", "On") : L("طافي", "Off");
+                case "perfreset": return "✕";
                 case "menulang": return lang == "en" ? "English" : "العربية";
                 case "menuplace":
                     switch (Get("menuplace"))
@@ -324,7 +334,7 @@ namespace Manual6
                 var name = Ar ? new RectangleF(PAD, 18, W - 2 * PAD - 52, 30) : new RectangleF(PAD + 52, 18, W - 2 * PAD - 52, 30);
                 using (var f = Fnt(22, true)) Say(g, "ManualVI", f, Color.White, name, Ar ? StringAlignment.Far : StringAlignment.Near);
                 var sub = new RectangleF(name.X, 46, name.Width, 18);
-                using (var f = Fnt(12, false)) Say(g, Get("page") == "gauge" ? L("المنيو ‹ العداد", "Menu › Gauge") : Get("page") == "menu" ? L("المنيو ‹ الإعدادات", "Menu › Settings") : L("المنيو", "Menu"), f, A(150, Color.White), sub, Ar ? StringAlignment.Far : StringAlignment.Near);
+                using (var f = Fnt(12, false)) Say(g, Get("page") == "gauge" ? L("المنيو ‹ العداد", "Menu › Gauge") : Get("page") == "menu" ? L("المنيو ‹ الإعدادات", "Menu › Settings") : Get("page") == "perf" ? L("المنيو ‹ الأداء", "Menu › Performance") : L("المنيو", "Menu"), f, A(150, Color.White), sub, Ar ? StringAlignment.Far : StringAlignment.Near);
 
                 // Rows.
                 float yy = HEAD;
@@ -365,7 +375,7 @@ namespace Manual6
                         using (var b = new LinearGradientBrush(new RectangleF(sx, sy, 16, 16), t.Rim1, t.Rim2, 45f)) g.FillEllipse(b, sx, sy, 16, 16);
                         val = Ar ? new RectangleF(val.X + 40, val.Y, val.Width - 40, val.Height) : new RectangleF(val.X, val.Y, val.Width - 44, val.Height);
                     }
-                    using (var f = Fnt(15, true)) Say(g, on && r != "gauge" && r != "menu" ? "‹  " + v + "  ›" : v, f, on ? Color.White : A(170, Color.White), val, Ar ? StringAlignment.Near : StringAlignment.Far);
+                    using (var f = Fnt(15, true)) Say(g, on && r != "gauge" && r != "menu" && r != "perf" && r != "perfreset" ? "‹  " + v + "  ›" : v, f, on ? Color.White : A(170, Color.White), val, Ar ? StringAlignment.Near : StringAlignment.Far);
                     yy += ROW;
                 }
 

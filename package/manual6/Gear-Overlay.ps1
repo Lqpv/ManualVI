@@ -14,7 +14,7 @@ param(
     [string]$Theme = 'purple'
 )
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -Path (Join-Path $PSScriptRoot 'Gauges.cs'), (Join-Path $PSScriptRoot 'Overlay.cs'), (Join-Path $PSScriptRoot 'Menu.cs')
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -Path (Join-Path $PSScriptRoot 'Gauges.cs'), (Join-Path $PSScriptRoot 'Overlay.cs'), (Join-Path $PSScriptRoot 'Menu.cs'), (Join-Path $PSScriptRoot 'Perf.cs')
 
 if ($Shot) {
     [Manual6.Overlay]::Shot($Style, $Theme, $Shot)
