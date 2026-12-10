@@ -1,0 +1,1229 @@
+﻿// ManualVI.exe: the mod's features and controls, and the mod itself from the GitHub releases
+// (https://github.com/Lqpv/ManualVI/releases): downloads the latest release zip, checks it against the SHA-256
+// GitHub gives for it, and installs it into Larp\mods with the release's own scripts\install.ps1. Updates itself
+// the same way (the release's ManualVI.exe).
+//
+// One borderless window, painted by hand (Home, Features, Controls). Built with the C# compiler that comes with
+// Windows (.NET Framework 4.x): see build.cmd. Copyright (c) 2026 Lqpv, see LICENSE.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("ManualVI")]
+[assembly: AssemblyProduct("ManualVI")]
+[assembly: AssemblyDescription("ManualVI: manual gearbox mod for larp, installer and updater")]
+[assembly: AssemblyVersion(ManualVI.App.AppVersion + ".0")]
+[assembly: AssemblyFileVersion(ManualVI.App.AppVersion + ".0")]
+
+namespace ManualVI
+{
+    class Release
+    {
+        public string Tag;
+        public System.Version Version;
+        public string ZipUrl, ZipName, ZipSha256;
+        public string ExeUrl, ExeSha256;
+    }
+
+    static class Strings
+    {
+        public static readonly Dictionary<string, string[][]> Features = new Dictionary<string, string[][]>
+        {
+            { "ar", new[] {
+                new[] { "قير عادي بست سرعات", "ست سرعات مع كلتش، تشغله وتطفيه من اليد." },
+                new[] { "عداد القير", "القير والـ rpm ونوع الدفع تحت يمين الشاشة وأنت سايق." },
+                new[] { "نوع الدفع", "زر Home يبدّل بين الأصلي، رباعي، خلفي، أمامي." },
+                new[] { "بدون فرامل إجبارية", "إذا السيارة تنزلق لورا وأنت دايس بنزين ما تفرمل لحالها." },
+                new[] { "العزم بعد اللفة", "الكلتش يزحلق بدل ما ينقطع العزم، والمكينة ما تطيح للسلانسيه." },
+                new[] { "إكس بوكس وبلايستيشن", "يشتغل مع يد إكس بوكس و DualSense و DualShock 4، سلك أو بلوتوث." },
+            } },
+            { "en", new[] {
+                new[] { "Manual 6-speed", "Six gears with a clutch, switched on and off from the pad." },
+                new[] { "Gear display", "Gear, rpm and drive layout at the bottom right while driving." },
+                new[] { "Drive layout", "The Home key switches between stock, AWD, RWD and FWD." },
+                new[] { "No forced brake", "Rolling backwards with the throttle held does not brake by itself." },
+                new[] { "Torque after a spin", "The clutch slips instead of the torque being cut; the engine does not fall to idle." },
+                new[] { "Xbox and PlayStation", "Works with Xbox pads, DualSense and DualShock 4, USB or Bluetooth." },
+            } },
+        };
+
+        public static readonly Dictionary<string, Dictionary<string, string>> All = new Dictionary<string, Dictionary<string, string>>
+        {
+            { "ar", new Dictionary<string, string> {
+                { "Tab0", "الرئيسية" }, { "Tab1", "المميزات" }, { "Tab2", "الأزرار" }, { "Tab3", "العداد" },
+                { "GStyle", "الشكل" }, { "GTheme", "الألوان" }, { "GSize", "الحجم" }, { "GOpacity", "الوضوح" },
+                { "GPlace", "المكان على الشاشة" }, { "GPlaceHint", "اسحب العداد في الشاشة الصغيرة لأي مكان." }, { "GReset", "المكان الافتراضي" },
+                { "GNote", "ينحفظ على طول، وإذا اللعبة شغالة يتغير العداد فيها خلال ثانية." },
+                { "S_dual", "عدادين" }, { "S_round", "دائري" }, { "S_digital", "رقمي" }, { "S_sport", "رياضي" }, { "S_minimal", "بسيط" },
+                { "Lang", "English" },
+                { "Tagline", "قير عادي بست سرعات مع كلتش لـ larp، نسخة إكس بوكس 1.0.2.1" },
+                { "Quick", "وصول سريع" },
+                { "FolderCap", "مجلد Larp" }, { "FolderTitle", "تغيير المجلد" },
+                { "LogCap", "آخر تشغيل" }, { "LogTitle", "السجل" },
+                { "CheckCap", "التحديث" }, { "CheckTitle", "تحقق الحين" }, { "CheckSub", "آخر نسخة: {0}" },
+                { "BtnPick", "اختر مجلد Larp" }, { "BtnCheck", "تحقق من التحديث" }, { "BtnApp", "حدّث البرنامج" },
+                { "BtnInstall", "ثبّت المود" }, { "BtnUpdate", "حدّث المود" }, { "BtnReinstall", "أعد التثبيت" }, { "BtnBusy", "جاري..." },
+                { "Remove", "احذف المود ›" },
+                { "LblApp", "البرنامج" }, { "LblLatest", "آخر نسخة" },
+                { "ModLine", "المود {0}" }, { "UpToDate", "محدّث" }, { "UpdateAvail", "فيه تحديث" },
+                { "PillReady", "جاهز" }, { "PillUpdate", "فيه تحديث" }, { "PillNotInstalled", "المود مو مثبّت" },
+                { "PillNoLarp", "ما لقيت Larp" }, { "PillOffline", "ما فيه اتصال" }, { "PillBusy", "جاري العمل" },
+                { "Keyboard", "كيبورد" },
+                { "Ctrl0", "تشغيل وإطفاء القير العادي" }, { "Ctrl1", "قير لفوق / قير لتحت" }, { "Ctrl2", "الكلتش" }, { "Ctrl3", "نوع الدفع" },
+                { "CtrlNote", "عداد القير يطلع تحت يمين الشاشة وأنت سايق، واللعبة لازم تكون Borderless أو Windowed." },
+                { "ConfirmRemove", "تبي تحذف المود من Larp؟" },
+                { "NotInstalled", "مو مثبّت" },
+                { "Checking", "جاري التحقق من GitHub..." },
+                { "CheckFailed", "ما قدرت أوصل لـ GitHub: {0}" },
+                { "Downloading", "جاري تنزيل {0}..." },
+                { "Installing", "جاري التثبيت في Larp..." },
+                { "BadHash", "الملف اللي نزل ما يطابق اللي في GitHub. ما تم شي." },
+                { "BadZip", "الملف اللي نزل ما فيه المود. ما تم شي." },
+                { "NoFolder", "اختر مجلد Larp (اللي فيه bin\\larp.exe)." },
+                { "GameRunning", "اللعبة شغالة. سكّرها كامل وبعدين جرّب." },
+                { "Installed", "تم تثبيت المود {0}. شغّل اللعبة واستمتع." },
+                { "Removed", "تم حذف المود." },
+                { "Failed", "ما تم: {0}" },
+                { "NoLog", "ما فيه سجل للحين، يطلع بعد ما تشغّل اللعبة مع المود." },
+                { "NotFound", "ما لقيت مجلد Larp. اختره من «تغيير المجلد»." },
+                { "FolderSet", "تم اختيار مجلد Larp." },
+                { "AppUpdated", "تم تحديث البرنامج إلى {0}." },
+                { "NoRelease", "ما لقيت إصدار فيه المود في GitHub." },
+                { "Ready", "جاهز." },
+                { "ReadyApp", "فيه نسخة جديدة من البرنامج {0}. اضغط «حدّث البرنامج»." },
+                { "ReadyInstall", "المود مو مثبّت. سكّر اللعبة واضغط «ثبّت المود»." },
+                { "ReadyUpdate", "فيه نسخة جديدة من المود {0}. سكّر اللعبة واضغط «حدّث المود»." },
+                { "ReadyLatest", "عندك آخر نسخة من المود. شغّل اللعبة واستمتع." },
+            } },
+            { "en", new Dictionary<string, string> {
+                { "Tab0", "Home" }, { "Tab1", "Features" }, { "Tab2", "Controls" }, { "Tab3", "Gauge" },
+                { "GStyle", "Style" }, { "GTheme", "Colours" }, { "GSize", "Size" }, { "GOpacity", "Opacity" },
+                { "GPlace", "Position on screen" }, { "GPlaceHint", "Drag the gauge on the small screen to any place." }, { "GReset", "Default place" },
+                { "GNote", "Saved at once; with the game running, its gauge changes within a second." },
+                { "S_dual", "Dual" }, { "S_round", "Round" }, { "S_digital", "Digital" }, { "S_sport", "Sport" }, { "S_minimal", "Minimal" },
+                { "Lang", "عربي" },
+                { "Tagline", "A manual 6-speed gearbox with a clutch for larp (GTA VI Xbox 1.0.2.1)" },
+                { "Quick", "Quick access" },
+                { "FolderCap", "Larp folder" }, { "FolderTitle", "Change" },
+                { "LogCap", "Last run" }, { "LogTitle", "Log" },
+                { "CheckCap", "Updates" }, { "CheckTitle", "Check now" }, { "CheckSub", "Latest: {0}" },
+                { "BtnPick", "Pick Larp folder" }, { "BtnCheck", "Check for updates" }, { "BtnApp", "Update the app" },
+                { "BtnInstall", "Install the mod" }, { "BtnUpdate", "Update the mod" }, { "BtnReinstall", "Reinstall" }, { "BtnBusy", "Working..." },
+                { "Remove", "Uninstall ›" },
+                { "LblApp", "App" }, { "LblLatest", "Latest" },
+                { "ModLine", "Mod {0}" }, { "UpToDate", "Latest" }, { "UpdateAvail", "Update" },
+                { "PillReady", "Ready" }, { "PillUpdate", "Update available" }, { "PillNotInstalled", "Not installed" },
+                { "PillNoLarp", "No Larp folder" }, { "PillOffline", "Offline" }, { "PillBusy", "Working" },
+                { "Keyboard", "Keyboard" },
+                { "Ctrl0", "Manual on / off" }, { "Ctrl1", "Gear up / gear down" }, { "Ctrl2", "Clutch" }, { "Ctrl3", "Drive layout" },
+                { "CtrlNote", "The gear display shows at the bottom right while driving; the game must be borderless or windowed." },
+                { "ConfirmRemove", "Remove the mod from Larp?" },
+                { "NotInstalled", "not installed" },
+                { "Checking", "Checking GitHub..." },
+                { "CheckFailed", "Could not reach GitHub: {0}" },
+                { "Downloading", "Downloading {0}..." },
+                { "Installing", "Installing into Larp..." },
+                { "BadHash", "The download does not match the one on GitHub. Nothing was changed." },
+                { "BadZip", "The download does not contain the mod. Nothing was changed." },
+                { "NoFolder", "Pick the Larp folder (the one with bin\\larp.exe)." },
+                { "GameRunning", "The game is running. Close it completely, then try again." },
+                { "Installed", "Mod {0} installed. Start the game and enjoy." },
+                { "Removed", "Mod removed." },
+                { "Failed", "Failed: {0}" },
+                { "NoLog", "No log yet; it appears once the game has run with the mod." },
+                { "NotFound", "No Larp folder found. Pick it with \"Change\"." },
+                { "FolderSet", "Larp folder set." },
+                { "AppUpdated", "App updated to {0}." },
+                { "NoRelease", "No release with the mod found on GitHub." },
+                { "Ready", "Ready." },
+                { "ReadyApp", "A new version of the app is out ({0}). Press \"Update the app\"." },
+                { "ReadyInstall", "The mod is not installed. Close the game and press \"Install the mod\"." },
+                { "ReadyUpdate", "A new version of the mod is out ({0}). Close the game and press \"Update the mod\"." },
+                { "ReadyLatest", "You have the latest mod. Start the game and enjoy." },
+            } },
+        };
+    }
+
+    class Hot
+    {
+        public string Id;
+        public RectangleF Rect;
+        public Action Do;
+        public Action<PointF> Drag;
+    }
+
+    class App : Form
+    {
+        public const string AppVersion = "1.5.0";
+        const string Repo = "Lqpv/ManualVI";
+        const float W = 960, H = 600;
+
+        static readonly string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManualVI");
+        static readonly string SettingsFile = Path.Combine(DataDir, "settings.txt");
+
+        string larpDir = "", lang = "ar", page = "home", hover, status = "";
+        Release latest;
+        bool busy, offline;
+        float scale = 1, spin;
+        readonly List<Hot> hots = new List<Hot>();
+        readonly Timer anim = new Timer { Interval = 30 };
+        readonly Timer preview = new Timer { Interval = 33 };
+        readonly Stopwatch previewClock = Stopwatch.StartNew();
+        Manual6.GaugeSettings gauge = Manual6.GaugeSettings.Load();
+        Hot dragging;
+        readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
+
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            try { SetProcessDPIAware(); } catch { }
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new App(args.Contains("--updated")));
+        }
+
+        string T(string key) { return Strings.All[lang][key]; }
+        bool Rtl { get { return lang == "ar"; } }
+
+        App(bool updated)
+        {
+            CleanOldExe();
+            ReadSettings();
+            if (!IsLarpDir(larpDir)) larpDir = FindLarpDir();
+
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(20, 18, 28);
+            Text = "ManualVI " + AppVersion;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            using (var g = CreateGraphics()) scale = g.DpiX / 96f;
+            ClientSize = new Size((int)(W * scale), (int)(H * scale));
+            anim.Tick += delegate { spin = (spin + 0.012f) % 1f; Invalidate(); };
+            preview.Tick += delegate { if (page == "gauge") Invalidate(); };
+            preview.Start();
+
+            status = updated ? string.Format(T("AppUpdated"), AppVersion) : larpDir == "" ? T("NotFound") : T("Checking");
+            Shown += delegate { CheckForUpdates(); };
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |= 0x20000 | 0x80000; // minimize box, system menu: the taskbar button can minimize and restore
+                cp.ClassStyle |= 0x20000;      // drop shadow
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { } // rounded corners (Windows 11)
+        }
+
+        // ---- Drawing helpers (logical 960x600 units; mirrored for Arabic) -------------------------------------
+        static Color A(int a, int r, int g, int b) { return Color.FromArgb(a, r, g, b); }
+
+        Font F(float px, bool bold)
+        {
+            string key = px + (bold ? "b" : "");
+            Font f;
+            if (!fonts.TryGetValue(key, out f)) fonts[key] = f = new Font("Segoe UI", px, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+            return f;
+        }
+
+        RectangleF M(float x, float y, float w, float h) { return new RectangleF(Rtl ? W - x - w : x, y, w, h); }
+
+        static GraphicsPath Round(RectangleF r, float rad)
+        {
+            var p = new GraphicsPath();
+            float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+            if (d <= 0) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        static void Fill(Graphics g, RectangleF r, float rad, Color c)
+        {
+            using (var p = Round(r, rad)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
+        }
+
+        static void Border(Graphics g, RectangleF r, float rad, Color c)
+        {
+            using (var p = Round(r, rad)) using (var pen = new Pen(c, 1f)) g.DrawPath(pen, p);
+        }
+
+        // align: 0 start (left, or right in Arabic), 1 centre, 2 end. ltr: text that is always left to right (paths).
+        void Txt(Graphics g, string text, Font f, Color c, RectangleF r, int align = 0, bool wrap = false, bool ltr = false)
+        {
+            using (var sf = new StringFormat())
+            using (var b = new SolidBrush(c))
+            {
+                if (Rtl && !ltr) sf.FormatFlags |= StringFormatFlags.DirectionRightToLeft;
+                int a = align;
+                if (Rtl && ltr && a != 1) a = 2 - a;
+                sf.Alignment = a == 0 ? StringAlignment.Near : a == 1 ? StringAlignment.Center : StringAlignment.Far;
+                sf.LineAlignment = wrap ? StringAlignment.Near : StringAlignment.Center;
+                if (!wrap) sf.FormatFlags |= StringFormatFlags.NoWrap;
+                sf.Trimming = StringTrimming.EllipsisCharacter;
+                g.DrawString(text, f, b, r, sf);
+            }
+        }
+
+        void AddHot(string id, RectangleF r, Action a) { hots.Add(new Hot { Id = id, Rect = r, Do = a }); }
+        void AddDrag(string id, RectangleF r, Action<PointF> d) { hots.Add(new Hot { Id = id, Rect = r, Drag = d }); }
+        bool Hov(string id) { return hover == id; }
+
+        // ---- Painting -----------------------------------------------------------------------------------------
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.ScaleTransform(scale, scale);
+            hots.Clear();
+            DrawBackground(g);
+            if (page == "home") DrawHome(g);
+            else if (page == "features") DrawFeatures(g);
+            else if (page == "controls") DrawControls(g);
+            else DrawGauge(g);
+            DrawTopBar(g);
+            DrawFooter(g);
+        }
+
+        void DrawBackground(Graphics g)
+        {
+            var body = new RectangleF(0, 0, W, H);
+            using (var b = new LinearGradientBrush(body, Color.Black, Color.Black, 35f))
+            {
+                b.InterpolationColors = new ColorBlend
+                {
+                    Colors = new[] { Color.FromArgb(28, 20, 52), Color.FromArgb(92, 44, 110), Color.FromArgb(176, 78, 118), Color.FromArgb(232, 146, 92) },
+                    Positions = new[] { 0f, 0.45f, 0.75f, 1f }
+                };
+                g.FillRectangle(b, body);
+            }
+
+            // The gear knob (home page only).
+            if (page == "home") DrawShifter(g);
+
+            // Dark side behind the text, and the bottom.
+            var side = new RectangleF(0, 0, W, H);
+            using (var b = new LinearGradientBrush(side, A(220, 14, 12, 22), A(0, 14, 12, 22), Rtl ? 180f : 0f))
+            {
+                b.Blend = new Blend { Factors = new[] { 0f, 0.35f, 1f, 1f }, Positions = new[] { 0f, 0.4f, 0.72f, 1f } };
+                g.FillRectangle(b, side);
+            }
+            var bottom = new RectangleF(0, 330, W, 270);
+            using (var b = new LinearGradientBrush(bottom, A(0, 10, 10, 16), A(200, 10, 10, 16), 90f)) g.FillRectangle(b, bottom);
+        }
+
+        static Image shifter;
+
+        // The gear knob top (app/shifter.png, built into the exe), with a soft glow behind it.
+        void DrawShifter(Graphics g)
+        {
+            if (shifter == null)
+            {
+                try { using (var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("shifter.png")) shifter = Image.FromStream(st); }
+                catch { return; }
+            }
+            float size = 236, cx = Rtl ? 190 : 770, cy = 188;
+            using (var glow = new GraphicsPath())
+            {
+                glow.AddEllipse(cx - 175, cy - 175, 350, 350);
+                using (var pb = new PathGradientBrush(glow) { CenterColor = A(110, 200, 120, 255), SurroundColors = new[] { A(0, 200, 120, 255) } })
+                    g.FillPath(pb, glow);
+            }
+            using (var shadow = new SolidBrush(A(70, 0, 0, 0))) g.FillEllipse(shadow, cx - size / 2 + 4, cy - size / 2 + 10, size, size);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(shifter, cx - size / 2, cy - size / 2, size, size);
+        }
+
+        void DrawTopBar(Graphics g)
+        {
+            g.FillRectangle(new SolidBrush(A(170, 12, 11, 18)), 0, 0, W, 60);
+
+            var logo = M(20, 13, 34, 34);
+            using (var p = Round(logo, 9))
+            using (var b = new LinearGradientBrush(logo, Color.FromArgb(124, 92, 255), Color.FromArgb(255, 92, 168), 45f))
+                g.FillPath(b, p);
+            using (var pen = new Pen(Color.White, 2.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                float x = logo.X, y = logo.Y;
+                for (int i = 0; i < 3; i++) g.DrawLine(pen, x + 10 + i * 7, y + 9, x + 10 + i * 7, y + 25);
+                g.DrawLine(pen, x + 10, y + 17, x + 24, y + 17);
+            }
+            using (var kb = new SolidBrush(Color.FromArgb(255, 214, 80))) g.FillEllipse(kb, logo.X + 21, logo.Y + 22, 6, 6);
+            Txt(g, "ManualVI", F(21, true), Color.White, M(62, 10, 130, 40), 0, false, true);
+
+            string[] pages = { "home", "features", "controls", "gauge" };
+            for (int i = 0; i < 4; i++)
+            {
+                string id = "tab" + i, pg = pages[i];
+                var r = M(200 + i * 100, 13, 92, 34);
+                if (page == pg) Fill(g, r, 17, A(46, 255, 255, 255));
+                else if (Hov(id)) Fill(g, r, 17, A(22, 255, 255, 255));
+                Txt(g, T("Tab" + i), F(15, page == pg), page == pg ? Color.White : A(190, 255, 255, 255), r, 1);
+                AddHot(id, r, () => { page = pg; });
+            }
+
+            Color dot; string pill;
+            Pill(out dot, out pill);
+            var pr = M(640, 15, 156, 30);
+            Fill(g, pr, 15, A(150, 0, 0, 0));
+            Border(g, pr, 15, A(30, 255, 255, 255));
+            using (var b = new SolidBrush(dot)) g.FillEllipse(b, Rtl ? pr.Right - 22 : pr.X + 14, pr.Y + 11, 8, 8);
+            Txt(g, pill, F(13, true), Color.White, new RectangleF(pr.X + (Rtl ? 8 : 28), pr.Y, pr.Width - 36, pr.Height), 0);
+
+            var lr = M(806, 15, 64, 30);
+            Fill(g, lr, 15, Hov("lang") ? A(40, 255, 255, 255) : A(16, 255, 255, 255));
+            Txt(g, T("Lang"), F(13, false), Color.White, lr, 1);
+            AddHot("lang", lr, () => { lang = Rtl ? "en" : "ar"; SaveSettings(); });
+
+            var mr = M(878, 13, 34, 34);
+            if (Hov("min")) Fill(g, mr, 8, A(30, 255, 255, 255));
+            using (var pen = new Pen(A(220, 255, 255, 255), 1.4f)) g.DrawLine(pen, mr.X + 11, mr.Y + 17, mr.X + 23, mr.Y + 17);
+            AddHot("min", mr, () => { WindowState = FormWindowState.Minimized; });
+
+            var cr = M(916, 13, 34, 34);
+            if (Hov("close")) Fill(g, cr, 8, Color.FromArgb(196, 43, 28));
+            using (var pen = new Pen(A(230, 255, 255, 255), 1.4f))
+            {
+                g.DrawLine(pen, cr.X + 12, cr.Y + 12, cr.X + 22, cr.Y + 22);
+                g.DrawLine(pen, cr.X + 22, cr.Y + 12, cr.X + 12, cr.Y + 22);
+            }
+            AddHot("close", cr, Close);
+        }
+
+        void DrawFooter(Graphics g)
+        {
+            g.FillRectangle(new SolidBrush(A(215, 9, 8, 13)), 0, 572, W, 28);
+            Txt(g, "Larp: " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
+            var gr = M(700, 572, 240, 28);
+            Txt(g, "ManualVI v" + AppVersion + "  ·  GitHub", F(12, false), Hov("github") ? Color.White : A(150, 255, 255, 255), gr, 2, false, true);
+            AddHot("github", gr, () => { Process.Start("https://github.com/" + Repo + "/releases"); });
+        }
+
+        void DrawHome(Graphics g)
+        {
+            var tr = M(42, 92, 560, 90);
+            using (var path = new GraphicsPath())
+            using (var sf = new StringFormat { Alignment = Rtl ? StringAlignment.Far : StringAlignment.Near, LineAlignment = StringAlignment.Center })
+            using (var b = new LinearGradientBrush(tr, Color.FromArgb(196, 170, 255), Color.FromArgb(255, 170, 110), 0f))
+            {
+                path.AddString("ManualVI", new FontFamily("Segoe UI"), (int)FontStyle.Bold, 72, tr, sf);
+                using (var shadow = (GraphicsPath)path.Clone())
+                {
+                    shadow.Transform(new Matrix(1, 0, 0, 1, 0, 3));
+                    using (var sb = new SolidBrush(A(90, 0, 0, 0))) g.FillPath(sb, shadow);
+                }
+                g.FillPath(b, path);
+            }
+            Txt(g, T("Tagline"), F(16, false), A(235, 255, 255, 255), M(50, 180, 560, 26));
+
+            var pr = M(50, 216, 220, 30);
+            Fill(g, pr, 15, A(160, 0, 0, 0));
+            Border(g, pr, 15, A(30, 255, 255, 255));
+            var yr = M(54, 220, 72, 22);
+            Fill(g, yr, 11, Color.FromArgb(255, 196, 48));
+            Txt(g, "manual6", F(12, true), Color.FromArgb(30, 20, 10), yr, 1, false, true);
+            string inst = InstalledVersion();
+            Txt(g, inst == null ? "-" : inst == "" ? T("NotInstalled") : "v" + inst, F(14, false), Color.White, M(134, 216, 130, 30));
+
+            Txt(g, status, F(15, false), A(215, 255, 255, 255), M(50, 260, 560, 50), 0, true);
+
+            Txt(g, T("Quick"), F(13, false), A(170, 255, 255, 255), M(48, 398, 300, 22));
+            Card(g, "card0", 48, 0, T("FolderCap"), T("FolderTitle"), larpDir == "" ? "-" : larpDir, true, Browse);
+            Card(g, "card1", 253, 1, T("LogCap"), T("LogTitle"), "manual6.log", true, OpenLog);
+            Card(g, "card2", 458, 2, T("CheckCap"), T("CheckTitle"), string.Format(T("CheckSub"), latest == null ? "-" : latest.Tag), false, CheckForUpdates);
+
+            DrawPlayPanel(g);
+        }
+
+        // A quick-access card: a coloured tile with a glyph (0 folder, 1 page, 2 refresh) and three lines of text.
+        void Card(Graphics g, string id, float x, int glyph, string cap, string title, string sub, bool subLtr, Action act)
+        {
+            var r = M(x, 424, 194, 112);
+            Fill(g, r, 12, Hov(id) ? A(215, 40, 36, 56) : A(185, 16, 15, 24));
+            Border(g, r, 12, A(Hov(id) ? 60 : 28, 255, 255, 255));
+            var tile = M(x + 10, 434, 62, 92);
+            Color[][] hues = {
+                new[] { Color.FromArgb(70, 120, 255), Color.FromArgb(150, 90, 255) },
+                new[] { Color.FromArgb(255, 110, 140), Color.FromArgb(255, 160, 90) },
+                new[] { Color.FromArgb(40, 190, 140), Color.FromArgb(60, 140, 230) } };
+            using (var p = Round(tile, 9))
+            using (var b = new LinearGradientBrush(tile, hues[glyph][0], hues[glyph][1], 60f))
+                g.FillPath(b, p);
+            float cx = tile.X + tile.Width / 2, cy = tile.Y + tile.Height / 2;
+            using (var pen = new Pen(Color.White, 2.2f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                if (glyph == 0)
+                {
+                    g.DrawLines(pen, new[] { new PointF(cx - 15, cy + 11), new PointF(cx - 15, cy - 11), new PointF(cx - 5, cy - 11), new PointF(cx - 1, cy - 7),
+                        new PointF(cx + 15, cy - 7), new PointF(cx + 15, cy + 11), new PointF(cx - 15, cy + 11) });
+                }
+                else if (glyph == 1)
+                {
+                    g.DrawRectangle(pen, cx - 11, cy - 14, 22, 28);
+                    for (int i = 0; i < 3; i++) g.DrawLine(pen, cx - 6, cy - 6 + i * 6, cx + 6, cy - 6 + i * 6);
+                }
+                else
+                {
+                    g.DrawArc(pen, cx - 13, cy - 13, 26, 26, -60, 300);
+                    g.DrawLines(pen, new[] { new PointF(cx + 5, cy - 16), new PointF(cx + 9, cy - 10), new PointF(cx + 2, cy - 8) });
+                }
+            }
+            float tx = x + 82;
+            Txt(g, cap, F(12, true), Color.FromArgb(255, 180, 70), M(tx, 436, 104, 18));
+            Txt(g, title, F(16, true), Color.White, M(tx, 456, 104, 26));
+            Txt(g, sub, F(12, false), A(160, 255, 255, 255), M(tx, 500, 104, 20), 0, false, subLtr);
+            AddHot(id, r, () => { if (!busy) act(); });
+        }
+
+        void DrawPlayPanel(Graphics g)
+        {
+            var panel = M(664, 316, 272, 220);
+            Fill(g, panel, 16, A(230, 14, 13, 20));
+            Border(g, panel, 16, A(34, 255, 255, 255));
+
+            string label; Action act;
+            MainAction(out label, out act);
+            var br = M(680, 332, 240, 58);
+            if (busy) Fill(g, br, 10, A(255, 64, 62, 78));
+            else
+            {
+                using (var p = Round(br, 10))
+                using (var b = new LinearGradientBrush(br, Hov("main") ? Color.FromArgb(235, 235, 240) : Color.White, Hov("main") ? Color.FromArgb(205, 205, 212) : Color.FromArgb(222, 222, 228), 90f))
+                    g.FillPath(b, p);
+            }
+            Txt(g, busy ? T("BtnBusy") : label, F(20, true), busy ? A(200, 255, 255, 255) : Color.FromArgb(20, 18, 28), br, 1);
+            if (!busy) AddHot("main", br, act);
+
+            if (busy)
+            {
+                var track = M(680, 398, 240, 4);
+                Fill(g, track, 2, A(40, 255, 255, 255));
+                float seg = 70, pos = spin * (240 + seg) - seg;
+                float a = Math.Max(0, pos), bnd = Math.Min(240, pos + seg);
+                if (bnd > a) Fill(g, M(680 + a, 398, bnd - a, 4), 2, Color.FromArgb(120, 200, 255));
+            }
+
+            string inst = InstalledVersion();
+            bool update = inst != null && inst != "" && latest != null && ParseVersion(inst) < latest.Version;
+            Color c = inst == null || inst == "" ? A(170, 255, 255, 255) : update ? Color.FromArgb(255, 190, 70) : Color.FromArgb(90, 220, 120);
+            string line = inst == null ? T("PillNoLarp") : inst == "" ? T("NotInstalled")
+                : string.Format(T("ModLine"), "v" + inst) + (latest == null ? "" : "  ·  " + (update ? T("UpdateAvail") : T("UpToDate")));
+            var dr = M(682, 417, 8, 8);
+            using (var b = new SolidBrush(c)) g.FillEllipse(b, dr);
+            Txt(g, line, F(13, false), c, M(698, 410, 150, 22));
+            if (inst != null && inst != "" && !busy)
+            {
+                var rr = M(846, 410, 74, 22);
+                Txt(g, T("Remove"), F(12, false), Hov("remove") ? Color.White : A(150, 255, 255, 255), rr, 2);
+                AddHot("remove", rr, UninstallMod);
+            }
+
+            using (var pen = new Pen(A(34, 255, 255, 255), 1f)) g.DrawLine(pen, 680, 442, 920, 442);
+            Txt(g, T("LblApp"), F(12, false), A(150, 255, 255, 255), M(680, 454, 120, 18));
+            Txt(g, AppVersion, F(18, true), Color.White, M(680, 474, 120, 30), 0, false, true);
+            Txt(g, T("LblLatest"), F(12, false), A(150, 255, 255, 255), M(800, 454, 120, 18));
+            Txt(g, latest == null ? "-" : latest.Tag, F(18, true), Color.White, M(800, 474, 120, 30), 0, false, true);
+        }
+
+        void DrawFeatures(Graphics g)
+        {
+            Txt(g, T("Tab1"), F(30, true), Color.White, M(48, 84, 600, 46));
+            var list = Strings.Features[lang];
+            for (int i = 0; i < list.Length; i++)
+            {
+                float x = 48 + (i % 2) * 444, y = 146 + (i / 2) * 104;
+                var r = M(x, y, 420, 92);
+                Fill(g, r, 12, A(190, 16, 15, 24));
+                Border(g, r, 12, A(28, 255, 255, 255));
+                using (var p = Round(M(x + 12, y + 18, 4, 56), 2))
+                using (var b = new LinearGradientBrush(M(x + 12, y + 18, 4, 56), Color.FromArgb(160, 120, 255), Color.FromArgb(255, 150, 90), 90f))
+                    g.FillPath(b, p);
+                Txt(g, list[i][0], F(17, true), Color.White, M(x + 30, y + 12, 376, 28));
+                Txt(g, list[i][1], F(14, false), A(185, 255, 255, 255), M(x + 30, y + 42, 376, 46), 0, true);
+            }
+        }
+
+        void DrawControls(Graphics g)
+        {
+            Txt(g, T("Tab2"), F(30, true), Color.White, M(48, 84, 600, 46));
+            string[][] rows = {
+                new[] { "B + X", "○ + □", T("Ctrl0") },
+                new[] { "B / X", "○ / □", T("Ctrl1") },
+                new[] { "LB", "L1", T("Ctrl2") },
+                new[] { "Home", T("Keyboard"), T("Ctrl3") } };
+            Txt(g, "Xbox", F(12, true), A(150, 255, 255, 255), M(64, 138, 110, 18), 1, false, true);
+            Txt(g, "PlayStation", F(12, true), A(150, 255, 255, 255), M(184, 138, 120, 18), 1, false, true);
+            for (int i = 0; i < rows.Length; i++)
+            {
+                float y = 160 + i * 70;
+                var r = M(48, y, 620, 58);
+                Fill(g, r, 12, A(190, 16, 15, 24));
+                Border(g, r, 12, A(28, 255, 255, 255));
+                var k1 = M(64, y + 13, 110, 32);
+                Fill(g, k1, 8, A(46, 255, 255, 255));
+                Txt(g, rows[i][0], F(15, true), Color.White, k1, 1, false, true);
+                var k2 = M(184, y + 13, 120, 32);
+                Fill(g, k2, 8, A(46, 255, 255, 255));
+                Txt(g, rows[i][1], F(15, true), Color.White, k2, 1);
+                Txt(g, rows[i][2], F(16, false), Color.White, M(324, y, 330, 58));
+            }
+            Txt(g, T("CtrlNote"), F(14, false), A(180, 255, 255, 255), M(48, 446, 620, 50), 0, true);
+        }
+
+        // ---- The gauge page: style, colours, size, opacity and place of the in-game gauge (gauge.ini) -----------
+        static float Clamp(float v, float lo, float hi) { return Math.Max(lo, Math.Min(hi, v)); }
+
+        // The gauge drawn into `box` (logical units), scaled `k` logical per gauge unit, at an opacity.
+        void GaugeAt(Graphics g, Manual6.GaugeState st, float x, float y, float k, float opacity)
+        {
+            var ls = Manual6.GaugeRenderer.LogicalSize(gauge.Style);
+            int w = Math.Max(1, (int)Math.Ceiling(ls.Width * k * scale)), h = Math.Max(1, (int)Math.Ceiling(ls.Height * k * scale));
+            using (var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
+            {
+                using (var bg = Graphics.FromImage(bmp))
+                {
+                    bg.SmoothingMode = SmoothingMode.AntiAlias;
+                    bg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    bg.ScaleTransform(k * scale, k * scale);
+                    Manual6.GaugeRenderer.Draw(bg, gauge, st);
+                }
+                using (var ia = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = opacity });
+                    g.DrawImage(bmp, new[] { new PointF(x, y), new PointF(x + w / scale, y), new PointF(x, y + h / scale) }, new RectangleF(0, 0, w, h), GraphicsUnit.Pixel, ia);
+                }
+            }
+        }
+
+        void Chip(Graphics g, string id, RectangleF r, string text, bool on, Action a)
+        {
+            Fill(g, r, 10, on ? A(255, 236, 232, 248) : Hov(id) ? A(60, 255, 255, 255) : A(28, 255, 255, 255));
+            if (!on) Border(g, r, 10, A(40, 255, 255, 255));
+            Txt(g, text, F(14, on), on ? Color.FromArgb(20, 18, 28) : Color.White, r, 1);
+            AddHot(id, r, a);
+        }
+
+        // A slider from lo to hi (left to right in either language).
+        void Slider(Graphics g, string id, float x, float y, float w, float lo, float hi, float value, Action<float> set)
+        {
+            var track = M(x, y, w, 6);
+            Fill(g, track, 3, A(40, 255, 255, 255));
+            float share = Clamp((value - lo) / (hi - lo), 0, 1);
+            using (var p = Round(new RectangleF(track.X, track.Y, track.Width * share, 6), 3))
+            using (var b = new LinearGradientBrush(track, Color.FromArgb(160, 120, 255), Color.FromArgb(255, 150, 90), 0f))
+                if (share > 0.01f) g.FillPath(b, p);
+            float kx = track.X + track.Width * share;
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, kx - 9, y - 6, 18, 18);
+            var hit = new RectangleF(track.X - 10, y - 12, track.Width + 20, 30);
+            AddDrag(id, hit, q => { set(lo + (hi - lo) * Clamp((q.X - track.X) / track.Width, 0, 1)); });
+        }
+
+        void DrawGauge(Graphics g)
+        {
+            Txt(g, T("Tab3"), F(30, true), Color.White, M(48, 84, 460, 46));
+            var demo = Manual6.GaugeState.Demo(previewClock.Elapsed.TotalSeconds);
+            var ls = Manual6.GaugeRenderer.LogicalSize(gauge.Style);
+
+            // Preview.
+            var pv = M(48, 140, 470, 276);
+            Fill(g, pv, 14, A(150, 10, 10, 16));
+            Border(g, pv, 14, A(30, 255, 255, 255));
+            float fit = Math.Min((pv.Width - 30) / ls.Width, (pv.Height - 24) / ls.Height);
+            fit = Math.Min(fit, 1.15f);
+            GaugeAt(g, demo, pv.X + (pv.Width - ls.Width * fit) / 2, pv.Y + (pv.Height - ls.Height * fit) / 2, fit, gauge.Opacity);
+
+            // Position: a small screen with the gauge on it.
+            Txt(g, T("GPlace"), F(14, true), Color.White, M(48, 426, 300, 22));
+            var scr = Screen.PrimaryScreen.Bounds;
+            float sw = 200, sh = sw * scr.Height / scr.Width;
+            var mini = M(48, 452, sw, sh);
+            using (var p = Round(mini, 6))
+            using (var b = new LinearGradientBrush(mini, Color.FromArgb(70, 90, 120), Color.FromArgb(40, 30, 60), 60f))
+                g.FillPath(b, p);
+            Border(g, mini, 6, A(90, 255, 255, 255));
+            float px = scale * gauge.Size, gw = ls.Width * px, gh = ls.Height * px; // the gauge on the real screen, pixels
+            var at = gauge.Place(new Rectangle(0, 0, scr.Width, scr.Height), (int)gw, (int)gh);
+            float mk = mini.Width / scr.Width;
+            var gr = new RectangleF(mini.X + at.X * mk, mini.Y + at.Y * mk, gw * mk, gh * mk);
+            g.SetClip(mini);
+            GaugeAt(g, demo, gr.X, gr.Y, px * mk / scale, gauge.Opacity);
+            g.ResetClip();
+            using (var pen = new Pen(dragging != null && dragging.Id == "place" ? Color.White : A(150, 255, 214, 80), 1.2f) { DashStyle = DashStyle.Dash })
+                g.DrawRectangle(pen, gr.X, gr.Y, gr.Width, gr.Height);
+            AddDrag("place", mini, q =>
+            {
+                float hw = gr.Width / 2 / mini.Width, hh = gr.Height / 2 / mini.Height;
+                gauge.X = Clamp((q.X - mini.X) / mini.Width, hw, 1 - hw);
+                gauge.Y = Clamp((q.Y - mini.Y) / mini.Height, hh, 1 - hh);
+            });
+            Txt(g, T("GPlaceHint"), F(13, false), A(190, 255, 255, 255), M(264, 452, 254, 44), 0, true);
+            var rb = M(264, 506, 150, 34);
+            Chip(g, "greset", rb, T("GReset"), false, () => { gauge.X = -1; gauge.Y = -1; gauge.Save(); });
+
+            // Style.
+            Txt(g, T("GStyle"), F(14, true), Color.White, M(544, 140, 368, 22));
+            var styles = Manual6.GaugeSettings.Styles;
+            for (int i = 0; i < styles.Length; i++)
+            {
+                string st = styles[i];
+                var r = M(544 + (i % 3) * 124, 166 + (i / 3) * 46, 116, 38);
+                Chip(g, "style" + i, r, T("S_" + st), gauge.Style == st, () => { gauge.Style = st; gauge.Save(); });
+            }
+
+            // Colours.
+            Txt(g, T("GTheme"), F(14, true), Color.White, M(544, 266, 368, 22));
+            var themes = Manual6.GaugeSettings.Themes;
+            for (int i = 0; i < themes.Length; i++)
+            {
+                string th = themes[i];
+                var t = Manual6.Theme.Get(th);
+                var r = M(544 + i * 56, 292, 40, 40);
+                if (gauge.Theme == th) using (var pen = new Pen(Color.White, 2.5f)) g.DrawEllipse(pen, r.X - 4, r.Y - 4, r.Width + 8, r.Height + 8);
+                else if (Hov("theme" + i)) using (var pen = new Pen(A(120, 255, 255, 255), 1.5f)) g.DrawEllipse(pen, r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6);
+                using (var b = new LinearGradientBrush(r, t.Rim1, t.Rim2, 45f)) g.FillEllipse(b, r);
+                using (var b = new SolidBrush(t.Face2)) g.FillEllipse(b, r.X + 9, r.Y + 9, r.Width - 18, r.Height - 18);
+                using (var b = new SolidBrush(t.Accent)) g.FillEllipse(b, r.X + 16, r.Y + 16, r.Width - 32, r.Height - 32);
+                AddHot("theme" + i, r, () => { gauge.Theme = th; gauge.Save(); });
+            }
+
+            // Size and opacity.
+            Txt(g, T("GSize"), F(14, true), Color.White, M(544, 352, 200, 22));
+            Txt(g, (int)Math.Round(gauge.Size * 100) + "%", F(14, false), A(200, 255, 255, 255), M(812, 352, 100, 22), 2, false, true);
+            Slider(g, "size", 544, 384, 368, 0.5f, 1.6f, gauge.Size, v => { gauge.Size = (float)Math.Round(v * 20) / 20; });
+            Txt(g, T("GOpacity"), F(14, true), Color.White, M(544, 412, 200, 22));
+            Txt(g, (int)Math.Round(gauge.Opacity * 100) + "%", F(14, false), A(200, 255, 255, 255), M(812, 412, 100, 22), 2, false, true);
+            Slider(g, "opacity", 544, 444, 368, 0.3f, 1f, gauge.Opacity, v => { gauge.Opacity = (float)Math.Round(v * 20) / 20; });
+
+            Txt(g, T("GNote"), F(13, false), A(170, 255, 255, 255), M(544, 480, 368, 60), 0, true);
+        }
+
+        // The pill at the top right, and the big button: what to do next.
+        void Pill(out Color dot, out string text)
+        {
+            string inst = InstalledVersion();
+            if (busy) { dot = Color.FromArgb(120, 200, 255); text = T("PillBusy"); }
+            else if (inst == null) { dot = Color.FromArgb(240, 90, 90); text = T("PillNoLarp"); }
+            else if (offline) { dot = A(200, 160, 160, 170); text = T("PillOffline"); }
+            else if (AppUpdate() || (inst != "" && latest != null && ParseVersion(inst) < latest.Version)) { dot = Color.FromArgb(255, 190, 70); text = T("PillUpdate"); }
+            else if (inst == "") { dot = A(200, 200, 200, 210); text = T("PillNotInstalled"); }
+            else { dot = Color.FromArgb(90, 220, 120); text = T("PillReady"); }
+        }
+
+        bool AppUpdate() { return latest != null && latest.ExeUrl != null && latest.Version > ParseVersion(AppVersion); }
+
+        void MainAction(out string label, out Action act)
+        {
+            string inst = InstalledVersion();
+            if (inst == null) { label = T("BtnPick"); act = Browse; }
+            else if (latest == null) { label = T("BtnCheck"); act = CheckForUpdates; }
+            else if (AppUpdate()) { label = T("BtnApp"); act = UpdateApp; }
+            else if (inst == "") { label = T("BtnInstall"); act = InstallMod; }
+            else if (ParseVersion(inst) < latest.Version) { label = T("BtnUpdate"); act = InstallMod; }
+            else { label = T("BtnReinstall"); act = InstallMod; }
+        }
+
+        // ---- Mouse --------------------------------------------------------------------------------------------
+        Hot HotAt(Point p)
+        {
+            var q = new PointF(p.X / scale, p.Y / scale);
+            for (int i = hots.Count - 1; i >= 0; i--) if (hots[i].Rect.Contains(q)) return hots[i];
+            return null;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (dragging != null)
+            {
+                dragging.Drag(new PointF(e.X / scale, e.Y / scale));
+                Invalidate();
+                return;
+            }
+            var h = HotAt(e.Location);
+            string id = h == null ? null : h.Id;
+            Cursor = h == null ? Cursors.Default : Cursors.Hand;
+            if (id != hover) { hover = id; Invalidate(); }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (dragging == null) return;
+            dragging = null;
+            gauge.Save();
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != null) { hover = null; Invalidate(); }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            var h = HotAt(e.Location);
+            if (h != null && h.Drag != null)
+            {
+                dragging = h;
+                h.Drag(new PointF(e.X / scale, e.Y / scale));
+                Invalidate();
+                return;
+            }
+            if (h != null) { h.Do(); Invalidate(); return; }
+            if (e.Y < 60 * scale) { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } // drag by the top bar
+        }
+
+        void Say(string text)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action<string>(Say), text); return; }
+            status = text;
+            Invalidate();
+        }
+
+        void SetBusy(bool on)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action<bool>(SetBusy), on); return; }
+            busy = on;
+            anim.Enabled = on;
+            UseWaitCursor = on;
+            Invalidate();
+        }
+
+        // ---- Settings, folders, versions ------------------------------------------------------------------
+        void ReadSettings()
+        {
+            try
+            {
+                if (!File.Exists(SettingsFile)) return;
+                foreach (var line in File.ReadAllLines(SettingsFile, Encoding.UTF8))
+                {
+                    int i = line.IndexOf('=');
+                    if (i < 0) continue;
+                    string k = line.Substring(0, i), v = line.Substring(i + 1);
+                    if (k == "LarpDir") larpDir = v;
+                    if (k == "Lang" && (v == "ar" || v == "en")) lang = v;
+                }
+            }
+            catch { }
+        }
+
+        void SaveSettings()
+        {
+            try
+            {
+                Directory.CreateDirectory(DataDir);
+                File.WriteAllLines(SettingsFile, new[] { "LarpDir=" + larpDir, "Lang=" + lang }, Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        static bool IsLarpDir(string dir)
+        {
+            return !string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "bin", "larp.exe"));
+        }
+
+        static string FindLarpDir()
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var starts = new List<string> { Path.GetDirectoryName(Application.ExecutablePath), Path.Combine(home, "Downloads"), Path.Combine(home, "Desktop"),
+                Path.Combine(home, "Documents"), @"C:\Games", @"D:\Games" };
+            foreach (var s in starts.Distinct())
+            {
+                if (!Directory.Exists(s)) continue;
+                if (IsLarpDir(s)) return s;
+                string found = Search(s, 4);
+                if (found != null) return found;
+            }
+            return "";
+        }
+
+        static string Search(string dir, int depth)
+        {
+            if (depth < 0) return null;
+            string[] subs;
+            try { subs = Directory.GetDirectories(dir); } catch { return null; }
+            foreach (var d in subs)
+            {
+                if (Path.GetFileName(d).Equals("bin", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(d, "larp.exe")))
+                {
+                    if (dir.IndexOf(@"\target\", StringComparison.OrdinalIgnoreCase) < 0) return dir;
+                }
+            }
+            foreach (var d in subs)
+            {
+                string f = Search(d, depth - 1);
+                if (f != null) return f;
+            }
+            return null;
+        }
+
+        // null: no Larp folder; "": not installed; "?": installed, version unknown.
+        string InstalledVersion()
+        {
+            if (!IsLarpDir(larpDir)) return null;
+            if (!File.Exists(Path.Combine(larpDir, "mods", "manual6.dll"))) return "";
+            string f = Path.Combine(larpDir, "mods", "manual6", "installed.txt");
+            try
+            {
+                if (File.Exists(f))
+                    foreach (var line in File.ReadAllLines(f))
+                        if (line.StartsWith("Version:")) return line.Substring(8).Trim();
+            }
+            catch { }
+            return "?";
+        }
+
+        static System.Version ParseVersion(string text)
+        {
+            System.Version v;
+            if (text != null && System.Version.TryParse(text.TrimStart('v', 'V'), out v)) return v;
+            return new System.Version(0, 0, 0);
+        }
+
+        bool GameRunning()
+        {
+            string bin = Path.Combine(larpDir, "bin") + Path.DirectorySeparatorChar;
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    string path = p.MainModule.FileName;
+                    if (path.StartsWith(bin, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        void Browse()
+        {
+            using (var d = new FolderBrowserDialog { Description = T("NoFolder") })
+            {
+                if (IsLarpDir(larpDir)) d.SelectedPath = larpDir;
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string dir = d.SelectedPath;
+                if (!IsLarpDir(dir) && IsLarpDir(Path.GetDirectoryName(dir))) dir = Path.GetDirectoryName(dir);
+                if (IsLarpDir(dir)) { larpDir = dir; SaveSettings(); Say(T("FolderSet")); } else Say(T("NoFolder"));
+            }
+        }
+
+        void OpenLog()
+        {
+            string log = IsLarpDir(larpDir) ? Path.Combine(larpDir, "logs", "manual6.log") : "";
+            if (log != "" && File.Exists(log)) Process.Start("notepad.exe", "\"" + log + "\""); else Say(T("NoLog"));
+        }
+
+        // A sentence on the home page for where things stand.
+        void SayState()
+        {
+            string inst = InstalledVersion();
+            if (inst == null) Say(T("NotFound"));
+            else if (latest == null) Say(T("Ready"));
+            else if (AppUpdate()) Say(string.Format(T("ReadyApp"), latest.Tag));
+            else if (inst == "") Say(T("ReadyInstall"));
+            else if (ParseVersion(inst) < latest.Version) Say(string.Format(T("ReadyUpdate"), latest.Tag));
+            else Say(T("ReadyLatest"));
+        }
+
+        // ---- GitHub ----------------------------------------------------------------------------------------
+        static WebClient Client()
+        {
+            var c = new WebClient();
+            c.Headers[HttpRequestHeader.UserAgent] = "ManualVI-App/" + AppVersion;
+            c.Encoding = Encoding.UTF8;
+            return c;
+        }
+
+        static string Sha(object digest)
+        {
+            string d = digest as string;
+            if (d != null && d.StartsWith("sha256:") && d.Length == 71) return d.Substring(7).ToLowerInvariant();
+            return "";
+        }
+
+        // The API first; when it refuses (its limit is 60 asks an hour from one address) the release page,
+        // which is not limited and lists the same files and SHA-256s.
+        static Release GetLatest()
+        {
+            try { return GetLatestApi(); }
+            catch (WebException apiError)
+            {
+                try { return GetLatestPage(); }
+                catch (Exception) { throw apiError; }
+            }
+        }
+
+        static Release GetLatestPage()
+        {
+            var q = (HttpWebRequest)WebRequest.Create("https://github.com/" + Repo + "/releases/latest");
+            q.UserAgent = "ManualVI-App/" + AppVersion;
+            q.AllowAutoRedirect = false;
+            string where;
+            using (var r = (HttpWebResponse)q.GetResponse()) where = r.Headers["Location"] ?? "";
+            int at = where.IndexOf("/releases/tag/", StringComparison.Ordinal);
+            if (at < 0) throw new WebException("no latest release");
+            string tag = Uri.UnescapeDataString(where.Substring(at + 14));
+            string html;
+            using (var c = Client()) html = c.DownloadString("https://github.com/" + Repo + "/releases/expanded_assets/" + Uri.EscapeDataString(tag));
+            var rel = new Release { Tag = tag, Version = ParseVersion(tag) };
+            var links = System.Text.RegularExpressions.Regex.Matches(html, "href=\"(/" + System.Text.RegularExpressions.Regex.Escape(Repo) + "/releases/download/[^\"]+)\"");
+            for (int i = 0; i < links.Count; i++)
+            {
+                string href = links[i].Groups[1].Value;
+                string name = Uri.UnescapeDataString(href.Substring(href.LastIndexOf('/') + 1));
+                int from = links[i].Index, to = i + 1 < links.Count ? links[i + 1].Index : html.Length;
+                var d = System.Text.RegularExpressions.Regex.Match(html.Substring(from, to - from), "sha256:[0-9a-f]{64}");
+                string sha = Sha(d.Success ? d.Value : null), url = "https://github.com" + href;
+                if (name.StartsWith("ManualVI-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    rel.ZipName = name; rel.ZipUrl = url; rel.ZipSha256 = sha;
+                }
+                else if (name.Equals("ManualVI.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    rel.ExeUrl = url; rel.ExeSha256 = sha;
+                }
+            }
+            return rel;
+        }
+
+        static Release GetLatestApi()
+        {
+            string json;
+            using (var c = Client())
+            {
+                c.Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+                json = c.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest");
+            }
+            var r = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(json);
+            var rel = new Release { Tag = (string)r["tag_name"] };
+            rel.Version = ParseVersion(rel.Tag);
+            foreach (var o in (object[])r["assets"])
+            {
+                var a = (Dictionary<string, object>)o;
+                string name = (string)a["name"];
+                object digest;
+                a.TryGetValue("digest", out digest);
+                if (name.StartsWith("ManualVI-", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    rel.ZipName = name; rel.ZipUrl = (string)a["browser_download_url"]; rel.ZipSha256 = Sha(digest);
+                }
+                else if (name.Equals("ManualVI.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    rel.ExeUrl = (string)a["browser_download_url"]; rel.ExeSha256 = Sha(digest);
+                }
+            }
+            return rel;
+        }
+
+        static string FileSha256(string path)
+        {
+            using (var s = File.OpenRead(path))
+            using (var h = SHA256.Create())
+                return string.Concat(h.ComputeHash(s).Select(b => b.ToString("x2")));
+        }
+
+        void Download(string url, string to, string sha256)
+        {
+            Say(string.Format(T("Downloading"), Path.GetFileName(to)));
+            using (var c = Client()) c.DownloadFile(url, to);
+            if (sha256 != "" && FileSha256(to) != sha256)
+            {
+                File.Delete(to);
+                throw new Exception(T("BadHash"));
+            }
+        }
+
+        void CheckForUpdates()
+        {
+            if (busy) return;
+            SetBusy(true);
+            if (larpDir != "") Say(T("Checking"));
+            Task.Factory.StartNew(() =>
+            {
+                Release rel = null;
+                string error = null;
+                try { rel = GetLatest(); } catch (Exception e) { error = e.Message; }
+                BeginInvoke(new Action(() =>
+                {
+                    SetBusy(false);
+                    offline = error != null;
+                    if (error != null) { Say(string.Format(T("CheckFailed"), error)); return; }
+                    latest = rel;
+                    if (latest.ZipUrl == null) { latest = null; Say(T("NoRelease")); return; }
+                    SayState();
+                }));
+            });
+        }
+
+        // ---- The mod ----------------------------------------------------------------------------------------
+        bool ReadyToInstall()
+        {
+            if (!IsLarpDir(larpDir)) { Say(T("NoFolder")); return false; }
+            if (GameRunning()) { Say(T("GameRunning")); return false; }
+            return true;
+        }
+
+        void InstallMod()
+        {
+            if (busy || !ReadyToInstall()) return;
+            if (latest == null || latest.ZipUrl == null) { CheckForUpdates(); return; }
+            var rel = latest;
+            string dir = larpDir;
+            SetBusy(true);
+            Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    string files = Unpack(rel);
+                    Say(T("Installing"));
+                    int code = RunInstaller(files, dir);
+                    if (code != 0) throw new Exception("install.ps1 exit " + code);
+                    Say(string.Format(T("Installed"), rel.Tag));
+                }
+                catch (Exception e) { Say(string.Format(T("Failed"), e.Message)); }
+                SetBusy(false);
+            });
+        }
+
+        void UninstallMod()
+        {
+            if (busy || !ReadyToInstall()) return;
+            var opts = Rtl ? MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading : 0;
+            if (MessageBox.Show(this, T("ConfirmRemove"), "ManualVI", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, opts) != DialogResult.Yes) return;
+            string dir = larpDir;
+            SetBusy(true);
+            Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    var mods = Path.Combine(dir, "mods");
+                    if (File.Exists(Path.Combine(mods, "manual6.dll"))) File.Delete(Path.Combine(mods, "manual6.dll"));
+                    if (Directory.Exists(Path.Combine(mods, "manual6"))) Directory.Delete(Path.Combine(mods, "manual6"), true);
+                    Say(T("Removed"));
+                }
+                catch (Exception e) { Say(string.Format(T("Failed"), e.Message)); }
+                SetBusy(false);
+            });
+        }
+
+        // The release zip, checked and unpacked under %LOCALAPPDATA%\ManualVI\releases\<tag>; the folder with package\.
+        string Unpack(Release rel)
+        {
+            string root = Path.Combine(DataDir, "releases", rel.Tag);
+            string zip = Path.Combine(DataDir, rel.ZipName);
+            Directory.CreateDirectory(DataDir);
+            Download(rel.ZipUrl, zip, rel.ZipSha256);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            ZipFile.ExtractToDirectory(zip, root);
+            File.Delete(zip);
+            string dll = Directory.GetFiles(root, "manual6.dll", SearchOption.AllDirectories)
+                .FirstOrDefault(f => Path.GetFileName(Path.GetDirectoryName(f)) == "package");
+            if (dll == null || !File.Exists(Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(dll)), "scripts", "install.ps1")))
+                throw new Exception(T("BadZip"));
+            return Path.GetDirectoryName(Path.GetDirectoryName(dll));
+        }
+
+        // Runs the release's install.ps1; its output goes to the log file next to the settings.
+        int RunInstaller(string files, string dir)
+        {
+            var psi = new ProcessStartInfo("powershell.exe",
+                "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(files, "scripts", "install.ps1") + "\" -LarpDir \"" + dir + "\"")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+            };
+            var log = new StringBuilder();
+            int code;
+            using (var p = Process.Start(psi))
+            {
+                p.ErrorDataReceived += (s, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lock (log) log.AppendLine("! " + e.Data.Trim()); };
+                p.BeginErrorReadLine();
+                string line;
+                while ((line = p.StandardOutput.ReadLine()) != null) lock (log) log.AppendLine(line);
+                p.WaitForExit();
+                code = p.ExitCode;
+            }
+            try { File.WriteAllText(Path.Combine(DataDir, "install.log"), log.ToString(), Encoding.UTF8); } catch { }
+            return code;
+        }
+
+        // ---- The app itself ----------------------------------------------------------------------------------
+        static string ExePath { get { return Application.ExecutablePath; } }
+
+        static void CleanOldExe()
+        {
+            string old = ExePath + ".old";
+            for (int i = 0; i < 10 && File.Exists(old); i++)
+            {
+                try { File.Delete(old); } catch { System.Threading.Thread.Sleep(300); }
+            }
+        }
+
+        // Downloads the release's ManualVI.exe next to this one, swaps it in (a running exe can be renamed) and starts it.
+        void UpdateApp()
+        {
+            if (busy) return;
+            var rel = latest;
+            SetBusy(true);
+            Task.Factory.StartNew(() =>
+            {
+                string fresh = ExePath + ".new";
+                try
+                {
+                    Download(rel.ExeUrl, fresh, rel.ExeSha256);
+                    string old = ExePath + ".old";
+                    if (File.Exists(old)) File.Delete(old);
+                    File.Move(ExePath, old);
+                    File.Move(fresh, ExePath);
+                    Process.Start(new ProcessStartInfo(ExePath, "--updated") { UseShellExecute = false });
+                    BeginInvoke(new Action(Close));
+                }
+                catch (Exception e)
+                {
+                    try { if (!File.Exists(ExePath) && File.Exists(ExePath + ".old")) File.Move(ExePath + ".old", ExePath); } catch { }
+                    try { if (File.Exists(fresh)) File.Delete(fresh); } catch { }
+                    Say(string.Format(T("Failed"), e.Message));
+                    SetBusy(false);
+                }
+            });
+        }
+    }
+}

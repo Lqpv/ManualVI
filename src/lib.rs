@@ -1,0 +1,572 @@
+//! Manual 6 (gearbox, clutch, no forced brake, torque fixes) as a larp mod DLL.
+//!
+//! larp loads every `.dll` in `Larp\mods` before it maps the game. This DLL then:
+//! - asks Windows to tell it of each module loaded (`LdrRegisterDllNotification`): the game image is one
+//!   (larp maps it with `LoadLibraryExW`, entry point and imports removed), recognised by the gearbox
+//!   update's bytes at its RVA, and the hooks go in at once, before any game code runs;
+//! - takes the pad readings larp asks XInput for (`XInputGetState` in larp.exe's import table) through the
+//!   gearbox's `filter_pad`, so the shift taps, the switch and the clutch never reach the game;
+//! - keeps the gear display's line in `Larp\logs\manual6-hud.txt` and starts `mods\manual6\Gear-Overlay.ps1`
+//!   (a see-through, click-through window drawn over the game).
+//! Logs go to `Larp\logs\manual6.log`.
+//! License: see LICENSE (Copyright (c) 2026 Lqpv).
+
+#![allow(clippy::missing_safety_doc)]
+
+mod manual_gearbox;
+
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+use windows_sys::Win32::Foundation::{HMODULE, MAX_PATH};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress};
+use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows_sys::Win32::UI::Input::XboxController::XINPUT_STATE;
+
+static OWN: AtomicUsize = AtomicUsize::new(0);
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
+    if reason == DLL_PROCESS_ATTACH {
+        OWN.store(module as usize, Relaxed);
+        if !std::env::var("MANUAL6").is_ok_and(|v| v == "0" || v == "off") {
+            start();
+        }
+    }
+    1
+}
+
+/// `Larp` (the folder above `mods`).
+fn root() -> &'static Path {
+    ROOT.get_or_init(|| {
+        let mut buf = [0u16; MAX_PATH as usize * 4];
+        // SAFETY: our own module handle and a buffer of that many characters.
+        let n = unsafe { GetModuleFileNameW(OWN.load(Relaxed) as HMODULE, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        let dll = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+        // ...\Larp\mods\manual6.dll -> ...\Larp
+        dll.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
+    })
+}
+
+fn start() {
+    logging();
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), root = %root().display(), "manual6.dll loaded");
+    // SAFETY: larp.exe's own import table, patched once.
+    unsafe { hook_xinput() };
+    // SAFETY: a notification callback of the right shape, kept for the life of the process.
+    unsafe { watch_modules() };
+    let _ = std::thread::Builder::new().name("manual6-start".into()).spawn(|| {
+        // In case the game was mapped before this DLL (not the case with larp's mods folder).
+        for _ in 0..600 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if INSTALLED.load(Relaxed) {
+                break;
+            }
+            // SAFETY: modules of this process, checked before they are read.
+            unsafe { scan_modules() };
+        }
+        if !INSTALLED.load(Relaxed) {
+            tracing::warn!("manual6: the game image was not found (another game build?): nothing hooked");
+            return;
+        }
+        drive_key();
+        overlay();
+    });
+}
+
+/// The drive layout key (Home, or `MANUAL6_DRIVE_KEY`: a virtual-key code, e.g. 0x24): stock, AWD, RWD, FWD,
+/// stock... Only while the game's window is in front.
+fn drive_key() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let key = std::env::var("MANUAL6_DRIVE_KEY")
+        .ok()
+        .and_then(|v| {
+            let v = v.trim();
+            v.strip_prefix("0x").map_or_else(|| v.parse().ok(), |h| i32::from_str_radix(h, 16).ok())
+        })
+        .unwrap_or(0x24);
+    tracing::info!(key = format_args!("{key:#x}"), "manual6: drive layout key (stock, AWD, RWD, FWD)");
+    let _ = std::thread::Builder::new().name("manual6-drive-key".into()).spawn(move || {
+        let mut was = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            // SAFETY: plain queries.
+            let down = unsafe { GetAsyncKeyState(key) } as u16 & 0x8000 != 0;
+            let ours = unsafe {
+                let mut pid = 0;
+                GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+                pid == std::process::id()
+            };
+            if down && !was && ours {
+                let next = manual_gearbox::drive::cycle();
+                tracing::info!(wanted = manual_gearbox::drive::name(next), "manual6: drive layout asked");
+            }
+            was = down;
+        }
+    });
+}
+
+// ---- Log file -----------------------------------------------------------------------------------------
+
+struct LogFile(Mutex<std::fs::File>);
+
+impl std::io::Write for &LogFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).flush()
+    }
+}
+
+fn logging() {
+    let dir = root().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(file) = std::fs::File::create(dir.join("manual6.log")) else { return };
+    let file: &'static LogFile = Box::leak(Box::new(LogFile(Mutex::new(file))));
+    let _ = tracing_subscriber::fmt().with_ansi(false).with_writer(move || file).try_init();
+}
+
+// ---- The game image -----------------------------------------------------------------------------------
+
+/// The game image's bytes at the gearbox update: this build's, else not the game.
+unsafe fn is_game(base: usize, size: usize) -> bool {
+    let at = manual_gearbox::UPDATE;
+    let want = &manual_gearbox::UPDATE_PROLOGUE;
+    if base == 0 || size < at + want.len() {
+        return false;
+    }
+    // SAFETY: inside the mapped image (`size` bytes from `base`).
+    let have = unsafe { std::slice::from_raw_parts((base + at) as *const u8, want.len()) };
+    have == want
+}
+
+unsafe fn found(base: usize, size: usize) {
+    // SAFETY: as the callers say: a mapped image of `size` bytes.
+    if INSTALLED.load(Relaxed) || !unsafe { is_game(base, size) } {
+        return;
+    }
+    if INSTALLED.swap(true, Relaxed) {
+        return;
+    }
+    tracing::info!(base = format_args!("{base:#x}"), "manual6: game image found, hooking");
+    manual_gearbox::hud_thread(hud_file());
+    // SAFETY: the game's image, just mapped; its code has not run (larp maps it, then runs it later).
+    unsafe { manual_gearbox::install(base) };
+}
+
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    maximum: u16,
+    buffer: *const u16,
+}
+
+#[repr(C)]
+struct LoadedData {
+    flags: u32,
+    full_name: *const UnicodeString,
+    base_name: *const UnicodeString,
+    base: *mut c_void,
+    size: u32,
+}
+
+const LDR_LOADED: u32 = 1;
+
+unsafe extern "system" fn notified(reason: u32, data: *const LoadedData, _ctx: *mut c_void) {
+    if reason != LDR_LOADED || data.is_null() {
+        return;
+    }
+    // SAFETY: the loader's notification data, valid for this call.
+    let (base, size) = unsafe { ((*data).base as usize, (*data).size as usize) };
+    // SAFETY: the module just mapped, `size` bytes.
+    unsafe { found(base, size) };
+}
+
+type Register = unsafe extern "system" fn(
+    u32,
+    unsafe extern "system" fn(u32, *const LoadedData, *mut c_void),
+    *mut c_void,
+    *mut *mut c_void,
+) -> i32;
+
+unsafe fn watch_modules() {
+    let ntdll: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+    // SAFETY: NUL-terminated names; ntdll is always loaded.
+    let register = unsafe {
+        let module = GetModuleHandleW(ntdll.as_ptr());
+        GetProcAddress(module, c"LdrRegisterDllNotification".as_ptr().cast())
+    };
+    let Some(register) = register else {
+        tracing::warn!("manual6: no LdrRegisterDllNotification");
+        return;
+    };
+    // SAFETY: the documented signature.
+    let register: Register = unsafe { std::mem::transmute(register) };
+    let mut cookie = std::ptr::null_mut();
+    // SAFETY: as above; the cookie is never used to unregister.
+    let status = unsafe { register(0, notified, std::ptr::null_mut(), &mut cookie) };
+    if status != 0 {
+        tracing::warn!(status = format_args!("{status:#x}"), "manual6: module notification not registered");
+    }
+}
+
+unsafe fn scan_modules() {
+    use windows_sys::Win32::System::ProcessStatus::{K32EnumProcessModules, K32GetModuleInformation, MODULEINFO};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut modules = vec![std::ptr::null_mut(); 1024];
+    let mut needed = 0u32;
+    // SAFETY: room for that many handles.
+    let ok = unsafe {
+        K32EnumProcessModules(GetCurrentProcess(), modules.as_mut_ptr(), (modules.len() * size_of::<HMODULE>()) as u32, &mut needed)
+    };
+    if ok == 0 {
+        return;
+    }
+    let count = (needed as usize / size_of::<HMODULE>()).min(modules.len());
+    for &module in &modules[..count] {
+        let mut info: MODULEINFO = unsafe { std::mem::zeroed() };
+        // SAFETY: a module of this process.
+        if unsafe { K32GetModuleInformation(GetCurrentProcess(), module, &mut info, size_of::<MODULEINFO>() as u32) } != 0 {
+            // SAFETY: a loaded module of `SizeOfImage` bytes.
+            unsafe { found(info.lpBaseOfDll as usize, info.SizeOfImage as usize) };
+        }
+    }
+}
+
+// ---- The pad (larp's XInput reads) --------------------------------------------------------------------
+
+type GetState = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
+static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+/// The slot the driver uses (the last one with anything pressed): the gearbox keeps one pad's state.
+static ACTIVE: AtomicI32 = AtomicI32::new(-1);
+
+/// XInput's buttons and the gearbox's (larp's GameInput bits).
+const BUTTONS: [(u16, u32); 14] = [
+    (0x0010, 0x1),    // START -> MENU
+    (0x0020, 0x2),    // BACK -> VIEW
+    (0x1000, 0x4),    // A
+    (0x2000, 0x8),    // B
+    (0x4000, 0x10),   // X
+    (0x8000, 0x20),   // Y
+    (0x0001, 0x40),   // UP
+    (0x0002, 0x80),   // DOWN
+    (0x0004, 0x100),  // LEFT
+    (0x0008, 0x200),  // RIGHT
+    (0x0100, 0x400),  // LB
+    (0x0200, 0x800),  // RB
+    (0x0040, 0x1000), // LS
+    (0x0080, 0x2000), // RS
+];
+
+fn to_bits(w: u16) -> u32 {
+    BUTTONS.iter().filter(|(x, _)| w & x != 0).fold(0, |a, (_, b)| a | b)
+}
+
+fn to_xinput(bits: u32) -> u16 {
+    BUTTONS.iter().filter(|(_, b)| bits & b != 0).fold(0, |a, (x, _)| a | x)
+}
+
+unsafe extern "system" fn get_state(slot: u32, state: *mut XINPUT_STATE) -> u32 {
+    // SAFETY: the original XInputGetState, saved before the import was redirected here.
+    let original: GetState = unsafe { std::mem::transmute(ORIGINAL.load(Relaxed)) };
+    // SAFETY: larp's own arguments.
+    let result = unsafe { original(slot, state) };
+    if result != 0 || state.is_null() || !INSTALLED.load(Relaxed) {
+        return result;
+    }
+    // SAFETY: XInput just filled it.
+    let pad = unsafe { &mut (*state).Gamepad };
+    let bits = to_bits(pad.wButtons);
+    let (lt, rt) = (f32::from(pad.bLeftTrigger) / 255.0, f32::from(pad.bRightTrigger) / 255.0);
+    let lx = f32::from(pad.sThumbLX) / 32767.0;
+    let Some(out) = filter(slot as i32, bits, lt, rt, lx) else { return result };
+    let taken = to_xinput(bits & !out);
+    let given = to_xinput(out & !bits);
+    pad.wButtons = (pad.wButtons & !taken) | given;
+    result
+}
+
+/// Points larp.exe's imports named `name` (from a DLL whose name starts with `dll`) at `to`; returns the
+/// original function (the first entry's), or 0 when none was found.
+unsafe fn hook_import(dll: &str, name: &[u8], to: usize, keep: &AtomicUsize) -> usize {
+    // SAFETY: the main module, a PE image in memory.
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let rd32 = |at: usize| unsafe { (at as *const u32).read_unaligned() };
+    let rd64 = |at: usize| unsafe { (at as *const u64).read_unaligned() };
+    let nt = base + rd32(base + 0x3c) as usize;
+    // PE32+: the data directories start at optional header + 0x70; imports are entry 1.
+    let imports_rva = rd32(nt + 0x18 + 0x70 + 8) as usize;
+    if imports_rva == 0 {
+        return 0;
+    }
+    let mut desc = base + imports_rva;
+    let mut original = 0;
+    loop {
+        let (names, name_rva, thunks) = (rd32(desc) as usize, rd32(desc + 12) as usize, rd32(desc + 16) as usize);
+        if name_rva == 0 {
+            break;
+        }
+        // SAFETY: a NUL-terminated name inside the image.
+        let module = unsafe { std::ffi::CStr::from_ptr((base + name_rva) as *const _) }.to_string_lossy().to_ascii_lowercase();
+        if module.starts_with(dll) {
+            let names = if names != 0 { names } else { thunks };
+            for i in 0.. {
+                let entry = rd64(base + names + 8 * i);
+                if entry == 0 {
+                    break;
+                }
+                if entry >> 63 != 0 {
+                    continue; // by ordinal
+                }
+                // SAFETY: IMAGE_IMPORT_BY_NAME: a hint, then the name.
+                let found = unsafe { std::ffi::CStr::from_ptr((base + entry as usize + 2) as *const _) };
+                if found.to_bytes() != name {
+                    continue;
+                }
+                let slot = (base + thunks + 8 * i) as *mut usize;
+                let mut old = 0;
+                // SAFETY: the import address table entry, made writable for the store.
+                unsafe {
+                    if VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &mut old) == 0 {
+                        continue;
+                    }
+                    if original == 0 {
+                        original = slot.read();
+                        // Kept before the import points at ours: a call through it may come at once.
+                        keep.store(original, Relaxed);
+                    }
+                    slot.write(to);
+                    VirtualProtect(slot.cast(), 8, old, &mut old);
+                }
+            }
+        }
+        desc += 20;
+    }
+    original
+}
+
+unsafe fn hook_xinput() {
+    // SAFETY: our function has XInputGetState's signature.
+    let original = unsafe { hook_import("xinput", b"XInputGetState", get_state as *const () as usize, &ORIGINAL) };
+    if original != 0 {
+        tracing::info!("manual6: pad input hooked (XInputGetState)");
+    } else {
+        tracing::warn!("manual6: XInputGetState not imported by larp.exe");
+    }
+    // SAFETY: as above, for the PlayStation pads larp reads itself (HID).
+    unsafe { sony::hook() };
+}
+
+/// The gearbox's filter for one pad's reading (`source`: an XInput slot, or 100 + a PlayStation pad):
+/// only the pad used last counts. Returns the buttons the game gets.
+fn filter(source: i32, bits: u32, lt: f32, rt: f32, lx: f32) -> Option<u32> {
+    let busy = bits != 0 || lt > 0.03 || rt > 0.03;
+    let active = ACTIVE.load(Relaxed);
+    if busy && active != source {
+        ACTIVE.store(source, Relaxed);
+    } else if active >= 0 && active != source {
+        return None;
+    }
+    manual_gearbox::set_stick(lx);
+    Some(manual_gearbox::filter_pad(bits, lt, rt, Instant::now()))
+}
+
+/// larp reads DualSense / DualShock 4 pads itself, from their HID reports (`CreateFileW` on the pad,
+/// overlapped `ReadFile`, then `GetOverlappedResultEx`). The report is changed in place once the read is
+/// done, before larp parses it: the gearbox's buttons taken out (or given back), as with XInput.
+mod sony {
+    use super::*;
+    use windows_sys::Win32::Foundation::HANDLE;
+
+    type CreateFileW = unsafe extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, HANDLE) -> HANDLE;
+    type ReadFile = unsafe extern "system" fn(HANDLE, *mut u8, u32, *mut u32, *mut c_void) -> i32;
+    type GetResultEx = unsafe extern "system" fn(HANDLE, *const c_void, *mut u32, u32, i32) -> i32;
+
+    static CREATE: AtomicUsize = AtomicUsize::new(0);
+    static READ: AtomicUsize = AtomicUsize::new(0);
+    static RESULT: AtomicUsize = AtomicUsize::new(0);
+
+    const PADS: usize = 8;
+    /// The Sony pads' handles, and per pad: bit 0 DualSense (else DualShock 4), bit 1 Bluetooth.
+    static HANDLES: [AtomicUsize; PADS] = [const { AtomicUsize::new(0) }; PADS];
+    static KINDS: [AtomicUsize; PADS] = [const { AtomicUsize::new(0) }; PADS];
+    /// The read under way per pad: its OVERLAPPED and its buffer.
+    static OVERLAPPED: [AtomicUsize; PADS] = [const { AtomicUsize::new(0) }; PADS];
+    static BUFFER: [AtomicUsize; PADS] = [const { AtomicUsize::new(0) }; PADS];
+    static SEEN: AtomicBool = AtomicBool::new(false);
+
+    fn pad_of(handle: HANDLE) -> Option<usize> {
+        let h = handle as usize;
+        (h != 0).then(|| (0..PADS).find(|&i| HANDLES[i].load(Relaxed) == h)).flatten()
+    }
+
+    unsafe extern "system" fn create(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: *const c_void,
+        disposition: u32,
+        flags: u32,
+        template: HANDLE,
+    ) -> HANDLE {
+        // SAFETY: the original, with larp's arguments.
+        let original: CreateFileW = unsafe { std::mem::transmute(CREATE.load(Relaxed)) };
+        let handle = unsafe { original(name, access, share, security, disposition, flags, template) };
+        if name.is_null() || handle as isize == -1 || handle.is_null() {
+            return handle;
+        }
+        // SAFETY: a NUL-terminated wide string.
+        let len = (0..32768).find(|&i| unsafe { *name.add(i) } == 0).unwrap_or(0);
+        let path = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(name, len) }).to_ascii_lowercase();
+        if !path.contains("hid#") || !path.contains("054c") {
+            return handle;
+        }
+        let dualsense = path.contains("0ce6") || path.contains("0df2");
+        let bluetooth = path.contains("{00001124-") || path.contains("&0002054c");
+        if let Some(i) = (0..PADS).find(|&i| HANDLES[i].compare_exchange(0, handle as usize, Relaxed, Relaxed).is_ok()) {
+            KINDS[i].store(usize::from(dualsense) | usize::from(bluetooth) << 1, Relaxed);
+            tracing::info!(dualsense, bluetooth, "manual6: PlayStation pad opened by larp");
+        }
+        handle
+    }
+
+    unsafe extern "system" fn read(handle: HANDLE, buffer: *mut u8, len: u32, got: *mut u32, overlapped: *mut c_void) -> i32 {
+        if let Some(i) = pad_of(handle) {
+            OVERLAPPED[i].store(overlapped as usize, Relaxed);
+            BUFFER[i].store(buffer as usize, Relaxed);
+        }
+        // SAFETY: the original, with larp's arguments.
+        let original: ReadFile = unsafe { std::mem::transmute(READ.load(Relaxed)) };
+        unsafe { original(handle, buffer, len, got, overlapped) }
+    }
+
+    unsafe extern "system" fn result(handle: HANDLE, overlapped: *const c_void, got: *mut u32, ms: u32, alertable: i32) -> i32 {
+        // SAFETY: the original, with larp's arguments.
+        let original: GetResultEx = unsafe { std::mem::transmute(RESULT.load(Relaxed)) };
+        let done = unsafe { original(handle, overlapped, got, ms, alertable) };
+        if done == 0 || got.is_null() || !INSTALLED.load(Relaxed) {
+            return done;
+        }
+        if let Some(i) = pad_of(handle)
+            && OVERLAPPED[i].load(Relaxed) == overlapped as usize
+        {
+            let buffer = BUFFER[i].load(Relaxed);
+            // SAFETY: the read just finished filling `got` bytes of larp's buffer.
+            let n = unsafe { *got } as usize;
+            if buffer != 0 && n > 0 {
+                let report = unsafe { std::slice::from_raw_parts_mut(buffer as *mut u8, n) };
+                edit(i, report);
+            }
+        }
+        done
+    }
+
+    /// Face buttons in the first button byte, shoulders and the rest in the second (larp's table).
+    const BUTTONS: [(usize, u8, u32); 10] = [
+        (0, 0x10, 0x10),  // square -> X
+        (0, 0x20, 0x4),   // cross -> A
+        (0, 0x40, 0x8),   // circle -> B
+        (0, 0x80, 0x20),  // triangle -> Y
+        (1, 0x01, 0x400), // L1 -> LB
+        (1, 0x02, 0x800), // R1 -> RB
+        (1, 0x10, 0x2),   // create -> VIEW
+        (1, 0x20, 0x1),   // options -> MENU
+        (1, 0x40, 0x1000),
+        (1, 0x80, 0x2000),
+    ];
+
+    fn edit(pad: usize, report: &mut [u8]) {
+        let kind = KINDS[pad].load(Relaxed);
+        let (dualsense, bluetooth) = (kind & 1 != 0, kind & 2 != 0);
+        let Some(&id) = report.first() else { return };
+        // (triggers, buttons) as larp's `report_offsets`.
+        // The left stick's X byte comes first of the sticks (128 the middle).
+        let (triggers, buttons, stick) = match (dualsense, id, bluetooth) {
+            (true, 0x01, false) => (5, 8, 1),
+            (true, 0x31, true) => (6, 9, 2),
+            (true, 0x01, true) => (8, 5, 1),
+            (false, 0x01, _) => (8, 5, 1),
+            (false, 0x11, _) => (10, 7, 3),
+            _ => return,
+        };
+        if report.len() < buttons + 3 || report.len() < triggers + 2 {
+            return;
+        }
+        if !SEEN.swap(true, Relaxed) {
+            tracing::info!(dualsense, bluetooth, report = id, "manual6: PlayStation pad reports seen");
+        }
+        let bits = BUTTONS
+            .iter()
+            .filter(|&&(byte, mask, _)| report[buttons + byte] & mask != 0)
+            .fold(0, |all, &(_, _, bit)| all | bit);
+        let (lt, rt) = (f32::from(report[triggers]) / 255.0, f32::from(report[triggers + 1]) / 255.0);
+        let lx = (f32::from(report[stick]) - 128.0) / 127.0;
+        let Some(out) = filter(100 + pad as i32, bits, lt, rt, lx) else { return };
+        let (taken, given) = (bits & !out, out & !bits);
+        for &(byte, mask, bit) in &BUTTONS {
+            if taken & bit != 0 {
+                report[buttons + byte] &= !mask;
+            }
+            if given & bit != 0 {
+                report[buttons + byte] |= mask;
+            }
+        }
+    }
+
+    pub(super) unsafe fn hook() {
+        // SAFETY: each of ours has the signature of the function it replaces; the originals are stored
+        // before the import points at ours (no call can come in between on another thread that matters:
+        // a read started before has no entry here and is left alone).
+        unsafe {
+            let c = hook_import("kernel32", b"CreateFileW", create as *const () as usize, &CREATE);
+            let r = hook_import("kernel32", b"ReadFile", read as *const () as usize, &READ);
+            let g = hook_import("kernel32", b"GetOverlappedResultEx", result as *const () as usize, &RESULT);
+            if c == 0 || r == 0 || g == 0 {
+                tracing::warn!(create = c != 0, read = r != 0, result = g != 0, "manual6: PlayStation pad hooks incomplete");
+            } else {
+                tracing::info!("manual6: PlayStation pad input hooked (HID reads)");
+            }
+        }
+    }
+}
+
+// ---- Gear display -------------------------------------------------------------------------------------
+
+fn hud_file() -> PathBuf {
+    root().join("logs").join("manual6-hud.txt")
+}
+
+/// Starts the gear display window (`MANUAL6_OVERLAY=0`: not).
+fn overlay() {
+    if std::env::var("MANUAL6_OVERLAY").is_ok_and(|v| v == "0" || v == "off") {
+        return;
+    }
+    let script = root().join("mods").join("manual6").join("Gear-Overlay.ps1");
+    if !script.is_file() {
+        tracing::warn!(script = %script.display(), "manual6: gear display script missing");
+        return;
+    }
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let started = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+        .arg(&script)
+        .arg("-File")
+        .arg(hud_file())
+        .arg("-GamePid")
+        .arg(std::process::id().to_string())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    match started {
+        Ok(child) => tracing::info!(pid = child.id(), "manual6: gear display started"),
+        Err(e) => tracing::warn!(error = %e, "manual6: gear display not started"),
+    }
+}

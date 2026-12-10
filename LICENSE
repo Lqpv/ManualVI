@@ -1,0 +1,51 @@
+ManualVI — License
+==================
+
+Copyright (c) 2026 Lqpv. All rights reserved.
+
+This license covers ManualVI from version 1.5.0 on: the mod (`manual6.dll` and
+the files in `package/`), the ManualVI app (`ManualVI.exe`), their source code
+in this repository, and their art. Versions up to 1.4.1 were published under
+the GNU General Public License v3 and stay under it.
+
+
+العربية (ملخص)
+---------------
+
+- مسموح: تنزّل الإصدارات الرسمية من https://github.com/Lqpv/ManualVI
+  وتستخدمها مجاناً لنفسك، وتقرأ الكود المصدري.
+- ممنوع بدون إذن مكتوب من صاحب المود:
+  - تعيد نشر المود أو البرنامج أو ترفعهم في مكان ثاني أو تحطهم في حزمة مودات.
+  - تبيعهم أو تستخدمهم في شي تجاري.
+  - تعدّلهم وتنشر النسخة المعدّلة.
+  - تاخذ من الكود وتحطه في مشروع ثاني.
+- المود "كما هو" بدون أي ضمان، وصاحبه مو مسؤول عن أي ضرر.
+- إذا اختلف هذا الملخص عن النص الإنجليزي تحت، النص الإنجليزي هو المعتمد.
+
+
+English
+-------
+
+1. Grant. You may download official releases from
+   https://github.com/Lqpv/ManualVI and use them, free of charge, for your own
+   personal, non-commercial use. You may read the source code.
+
+2. Restrictions. Without prior written permission from the copyright holder you
+   may not:
+   a. redistribute, re-upload or mirror the software, or include it in a mod
+      pack or any other bundle;
+   b. sell it, or use it in or for anything commercial;
+   c. modify it and distribute the modified version;
+   d. copy any part of its source code into another project.
+
+3. Links. You may link to https://github.com/Lqpv/ManualVI.
+
+4. Third parties. GTA VI and its names belong to their owners. ManualVI is not
+   affiliated with or endorsed by them, nor by the authors of larp or VIctory.
+
+5. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM OR IN CONNECTION WITH THE
+   SOFTWARE OR ITS USE.
+
+6. Breach. This license ends at once if you break its terms.

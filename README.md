@@ -1,0 +1,139 @@
+# manualVI
+
+[العربية](#العربية) | [English](#english)
+
+<div dir="rtl">
+
+## العربية
+
+مود قير عادي (يدوي) بست سرعات لـ **larp** (GTA VI، نسخة إكس بوكس **1.0.2.1**). ينحط كملف DLL في مجلد
+`Larp\mods` مثل المنيوهات. مبني على Manual 6، ومعه تعديلات على القيادة وعداد للقير.
+
+### برنامج ManualVI
+
+نزّل **`ManualVI.exe`** بس من صفحة الإصدارات (Releases) وشغّله. البرنامج فيه مميزات المود وأزراره، ومنه تثبّت المود
+أو تحذفه وتفتح السجل. ينزّل المود بنفسه من GitHub، ويتأكد إنه نفس اللي في GitHub (SHA-256)، ويثبّته في `Larp\mods`.
+وكل ما تفتحه يتحقق إذا فيه نسخة جديدة من المود أو من البرنامج نفسه، وإذا فيه يسألك ويحدّث. سكّر اللعبة قبل التثبيت.
+
+في صفحة **العداد** تختار شكل عداد القير (عدادين، دائري، رقمي، رياضي، بسيط) وألوانه (6 ألوان) وحجمه ووضوحه، وتسحبه
+لأي مكان في الشاشة. التغيير ينحفظ على طول، وإذا اللعبة شغالة يتغير العداد فيها خلال ثانية.
+
+إذا ويندوز طلع لك "Windows protected your PC" اضغط **More info** وبعدها **Run anyway** (البرنامج مو موقّع).
+
+### التثبيت
+
+1. سكّر اللعبة.
+2. شغّل **`ManualVI.exe`** واضغط "ثبّت المود". يدوّر على مجلد Larp بنفسه (أو اختره بزر تصفح).
+3. أو بدون البرنامج: نزّل ملف `ManualVI-v….zip` وفكّه، وشغّل **`Install-Manual6.cmd`**، وللإزالة **`Uninstall-Manual6.cmd`**.
+
+### الأزرار
+
+| إكس بوكس | بلايستيشن | الوظيفة |
+|---|---|---|
+| B + X مع بعض | دائرة + مربع مع بعض | تشغيل وإطفاء القير العادي |
+| B | دائرة | قير لفوق |
+| X | مربع | قير لتحت |
+| LB | L1 | الكلتش |
+| Home (كيبورد) | Home (كيبورد) | نوع الدفع: الأصلي، رباعي، خلفي، أمامي |
+
+يشتغل مع يد إكس بوكس، ومع يد DualSense و DualShock 4 (سلك أو بلوتوث).
+
+### المميزات
+
+- **عداد القير**: عداد فوق اللعبة وأنت سايق، فيه القير والسرعة (تقريبية) والـ rpm والبنزين ونوع الدفع، ويشتغل
+  مع ملء الشاشة. شكله ومكانه تغيّرها من صفحة العداد في البرنامج. يطلع وأنت راكب سيارة ويختفي لما تنزل (للحين
+  ممكن يرمش أحياناً أو يتأخر في الاختفاء، وبنصلحه في تحديث جاي).
+- **تبديل نوع الدفع** (زر Home): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
+  يطلع في العداد تحت الـ rpm: رمادي إذا هو الأصلي، وأزرق إذا أنت غيّرته. يرجع للأصلي إذا اخترت الأصلي أو ركبت
+  سيارة ثانية. وأنت مغيّره، ممكن السيارات اللي من نفس موديلك في الشارع تمشي بنفس الدفع.
+- **بدون فرامل إجبارية**: إذا السيارة تنزلق لورا وأنت دايس بنزين، ما تفرمل لحالها ولا تولّع لمبات الفرامل.
+- **العزم بعد لفة السيارة**: يظل عزم دوران المحرك متاحاً حتى بعد حدوث دوران غير منضبط للعجلات (انزلاق)؛ إذ ينزلق القابض (الكلاتش) بدلاً من أن تقطع اللعبة نقل الحركة، ولا ينخفض ​​دوران المحرك إلى مستوى الخمول (Idle)، بل يبقى عند المستوى الذي يحدده وضع دواسة الوقود إلى حين استعادة العجلات لتماسكها. وهكذا، فإن عزم الدوران الذي كانت اللعبة تهدره في السابق، يصل الآن إلى العجلات..
+
+### ملاحظات
+
+- `MANUAL6=0` يطفي المود كامل، و `MANUAL6_OVERLAY=0` يطفي العداد.
+- `MANUAL6_DRIVE_KEY` يغيّر زر نوع الدفع (رقم الزر، مثلاً `0x76` لزر F7).
+- السجل في `Larp\logs\manual6.log`.
+
+### الرخصة
+
+كل الحقوق محفوظة © 2026 Lqpv (شوف ملف `LICENSE`). مسموح تنزّل الإصدارات الرسمية من هنا وتستخدمها مجاناً لنفسك.
+ممنوع تعيد نشره أو ترفعه في مكان ثاني أو تبيعه أو تنشر نسخة معدّلة منه بدون إذن. النسخ لين v1.4.1 نزلت تحت
+GPL-3.0 وتظل تحتها.
+
+</div>
+
+## English
+
+A manual 6-speed gearbox mod for **larp** (GTA VI, Xbox build **1.0.2.1**), loaded as a DLL from `Larp\mods`,
+like the menus. Based on Manual 6, with extra driving fixes and a gear display.
+
+## The ManualVI app
+
+Download just **`ManualVI.exe`** from the Releases page and run it. It shows the mod's features and controls,
+installs or uninstalls the mod and opens its log. It downloads the mod from GitHub itself, checks it against the
+SHA-256 GitHub gives, and installs it into `Larp\mods`. Each time it opens it checks for a new version of the mod
+or of the app itself, asks, and updates. Close the game before installing.
+
+On its **Gauge** page you pick the gear gauge's style (dual, round, digital, sport, minimal), colours (6), size and
+opacity, and drag it to any place on the screen. Saved at once; with the game running its gauge changes within a
+second.
+
+If Windows shows "Windows protected your PC", press **More info**, then **Run anyway** (the app is not signed).
+
+## Install
+
+1. Close the game.
+2. Run **`ManualVI.exe`** and press "Install the mod". It finds your Larp folder (or pick it with Browse).
+3. Or without the app: download `ManualVI-v….zip`, unzip it and run **`Install-Manual6.cmd`**;
+   **`Uninstall-Manual6.cmd`** removes the mod.
+
+## Controls
+
+| Xbox | PlayStation | |
+|---|---|---|
+| B + X | Circle + Square | Manual on / off |
+| B | Circle | Gear up |
+| X | Square | Gear down |
+| LB | L1 | Clutch |
+| Home (keyboard) | Home (keyboard) | Drive layout: stock, AWD, RWD, FWD, stock... |
+
+Works with XInput pads and with DualSense / DualShock 4 pads that larp reads itself (USB or Bluetooth).
+
+- **Gear gauge**: drawn over the game (full screen too) while you drive: gear, speed (an estimate), rpm, throttle
+  and drive layout. Style and place are set on the app's Gauge page. It shows in a car and hides on foot (it may
+  still flicker now and then or hide late; a later update will fix that). `MANUAL6_OVERLAY=0` turns it off.
+- **Drive layout** (Home): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the
+  rpm (grey: the car's own, blue: switched). Back to the car's own with stock or when you drive another car.
+  Cars of the same model nearby may drive the same way while it is switched. `MANUAL6_DRIVE_KEY` sets another
+  key (a virtual-key code, e.g. `0x76` for F7).
+- `MANUAL6=0` turns the whole mod off. Log: `Larp\logs\manual6.log`.
+
+## Driving changes
+
+- No forced brake (and no brake lights) when the car slides backwards with the throttle held.
+- Drive layout switch: the wheels' drive weights (`[wheel + 0x1188] + 4`), from which the drivetrain makes
+  each wheel's share every frame.
+- Engine torque kept after a spin: the clutch slips instead of the game cutting the drive, and the engine is
+  not dragged to idle: it stays where the throttle holds it until the wheels catch up. The torque the game threw
+  away now reaches the wheels.
+
+## How it works
+
+- The game image is found with `LdrRegisterDllNotification` (larp maps it with `LoadLibraryExW`); the gearbox
+  hooks go in before game code runs.
+- Pad input: larp.exe's imports are redirected: `XInputGetState` for XInput pads, and `CreateFileW` /
+  `ReadFile` / `GetOverlappedResultEx` for the Sony HID reports, edited before larp parses them.
+
+## Build
+
+```powershell
+cargo build --release
+copy target\release\manual6.dll package\
+```
+
+## License
+
+All rights reserved, © 2026 Lqpv (see `LICENSE`). Free to download from here and use for yourself; no
+redistributing, re-uploading, selling or publishing modified versions without permission. Versions up to
+v1.4.1 were released under GPL-3.0 and stay under it.
