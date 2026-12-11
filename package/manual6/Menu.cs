@@ -237,6 +237,9 @@ namespace Manual6
                         case "1": return L("اضغط للفتح", "Press to open");
                         case "2": return L("تجهيز… انتظر شوي (اضغط للإلغاء)", "Getting ready… wait a little (press to cancel)");
                         case "3": return L("مفتوحة (اضغط للإلغاء)", "Open (press to cancel)");
+                        case "4": return L("تتقفل…", "Closing…");
+                        case "5": return L("الكراج ما يقبل هالسيارة (اضغط وجرّب مرة ثانية)", "The garage does not take this vehicle (press to try again)");
+                        case "6": return L("ما تجهّز الكراج (اضغط وجرّب مرة ثانية)", "The garage could not be got ready (press to try again)");
                     }
                     return L("مقفلة: ادخل كراج واطلع أول", "Locked: enter and leave a garage first");
                 case "menulang": return lang == "en" ? "English" : "العربية";

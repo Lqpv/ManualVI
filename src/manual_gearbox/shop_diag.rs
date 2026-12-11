@@ -121,6 +121,25 @@ pub(crate) fn native(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
                 if SEAT_LINES.fetch_add(1, Relaxed) < 5 { tracing::info!(at = format_args!("{at:x}"), "shop diag: worldshops told the player is in a car"); }
             }
         }
+        // Our copy's event pump: who calls it (the frames back from the call).
+        if handler == 0x29C_C170 && tid != 0 && tid as u64 == OUR_TID.load(Relaxed) && PUMP_LINES.fetch_add(1, Relaxed) < 6 {
+            let top = peek::<u64>(obj + 0x48).unwrap_or(0);
+            let chain: Vec<String> = (0..14u64).filter_map(|i| {
+                let f = top.checked_sub(0x38 * i)?;
+                let (pc, code) = (peek::<u64>(f)?, peek::<u64>(f + 8)?);
+                Some(format!("{:x}:{:x}/{:x}", code >> 20, pc.wrapping_sub(code), peek::<u64>(f + 0x18).unwrap_or(0) & 0xffff))
+            }).collect();
+            tracing::info!(chain = %chain.join(" "), natives = %machine_callers(), "shop diag: pump called from");
+        }
+        // Our copy at its car stage (just given its garage): every call, for a moment.
+        if tid != 0 && tid as u64 == OUR_TID.load(Relaxed) && super::ms() < STAGE_UNTIL.load(Relaxed) && STAGE_LINES.fetch_add(1, Relaxed) < 500 {
+            let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+            let (at, code) = if frame != 0 { (peek::<u64>(frame).unwrap_or(0), peek::<u64>(frame + 8).unwrap_or(0)) } else { (0, 0) };
+            let arg = |i: u64| if args != 0 && (i as u32) < argc { peek::<u64>(args + 8 * i).unwrap_or(0) } else { 0 };
+            let res = if ret != 0 && retc > 0 { peek::<u64>(ret).unwrap_or(0) } else { 0 };
+            tracing::info!(handler = format_args!("{handler:x}"), at = format_args!("{:x}", at.wrapping_sub(code)), code = format_args!("{:x}", code >> 20),
+                args = format_args!("{},{},{},{}", shown(arg(0)), shown(arg(1)), shown(arg(2)), shown(arg(3))), ret = %shown(res), "shop diag: car stage call");
+        }
         // Camera natives, without the per-frame ones (the menu's data reads, the text ones).
         let camera = ((0x3CC_0000..0x3CE_0000).contains(&handler) && !(0x3CD_4B00..0x3CD_5400).contains(&handler)
             && !(0x3CD_A000..0x3CD_B000).contains(&handler) && handler != 0x3CC_F7C0 && handler != 0x3CD_46A0)
@@ -323,12 +342,24 @@ fn car_distance(spot: [f32; 3]) -> f32 {
     ((car[0] - spot[0]).powi(2) + (car[1] - spot[1]).powi(2)).sqrt()
 }
 
+/// Our copy started: its calls are traced until it is given its garage.
+pub(crate) fn started() {
+    let _ = std::fs::remove_file(logs().join("manual6-shopdiag-trace.txt"));
+    if let Ok(mut b) = CALLS.lock() { *b = Some(Burst { t0: 0, last: 0, n: 0, items: 0, first: String::new(), item: String::new(), sites: Vec::new() }); }
+    put(&format!("== started at {}\n", super::ms()));
+    CALLS_UNTIL.store(super::ms() + 60_000, Relaxed);
+}
+
 /// Our copy given the garage: how far the car is.
 pub(crate) fn given(spot: [f32; 3]) {
     SHOP_LOG_UNTIL.store(super::ms() + 30_000, Relaxed);
-    CALLS_UNTIL.store(super::ms() + 15_000, Relaxed);
-    if let Ok(mut b) = CALLS.lock() { *b = Some(Burst { t0: 0, last: 0, n: 0, items: 0, first: String::new(), item: String::new(), sites: Vec::new() }); }
-    let _ = std::fs::remove_file(logs().join("manual6-shopdiag-trace.txt"));
+    STAGE_LINES.store(0, Relaxed);
+    PUMP_LINES.store(0, Relaxed);
+    STAGE_UNTIL.store(super::ms() + 1_200, Relaxed);
+    // The trace stops here: the menu's making is timed without it.
+    CALLS_UNTIL.store(0, Relaxed);
+    if let Ok(mut guard) = CALLS.lock() { if let Some(b) = guard.as_mut() { flush(b); } }
+    put(&format!("== given at {}\n", super::ms()));
     tracing::info!(distance = car_distance(spot), "shop diag: garage given at this distance");
 }
 
@@ -411,6 +442,11 @@ pub(crate) fn main_turn() {
     let file = logs().join("manual6-pin.txt");
     let Ok(text) = std::fs::read_to_string(&file) else { return };
     let _ = std::fs::remove_file(&file);
+    // The menu's garage row, without the menu: "open" and "cancel".
+    if text.trim() == "open" { tracing::info!(status = super::shop::status(), "shop diag: open asked by file"); return super::shop::open(); }
+    if let Some(rest) = text.trim().strip_prefix("hide ") { return hide(rest); }
+    if text.trim() == "show" { return show(); }
+    if text.trim() == "cancel" { tracing::info!(status = super::shop::status(), "shop diag: cancel asked by file"); return super::shop::cancel(); }
     if text.trim_start().starts_with("call") { return call_native(&text); }
     if text.trim_start().starts_with("post") { return post_created(&text); }
     if text.trim_start().starts_with("volume") { return make_volume(&text); }
@@ -668,3 +704,109 @@ fn give_id(b: u64, hash: u32, id: u32) {
 static SEAT: AtomicU64 = AtomicU64::new(0);
 static SEAT_LINES: AtomicU64 = AtomicU64::new(0);
 static RIG_LINES: AtomicU64 = AtomicU64::new(0);
+
+// ---- Buttons pressed from a file (so a build can be tried with nobody at the pad) ----
+
+static PRESS_LOOKED: AtomicU64 = AtomicU64::new(0);
+static PRESS_UNTIL: AtomicU64 = AtomicU64::new(0);
+static PRESS_BITS: AtomicU64 = AtomicU64::new(0);
+
+/// `logs\manual6-press.txt` ("<XInput button mask, hex> <ms>"): those buttons read as held for that long
+/// (taken once, the file removed). The mask to add to the pad's buttons now.
+pub(crate) fn press() -> u16 {
+    let now = super::ms();
+    if now.saturating_sub(PRESS_LOOKED.load(Relaxed)) >= 100 {
+        PRESS_LOOKED.store(now, Relaxed);
+        let file = logs().join("manual6-press.txt");
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            let _ = std::fs::remove_file(&file);
+            let mut w = text.split_whitespace();
+            let bits = w.next().and_then(|v| u16::from_str_radix(v, 16).ok()).unwrap_or(0);
+            let for_ms: u64 = w.next().and_then(|v| v.parse().ok()).unwrap_or(150);
+            PRESS_BITS.store(u64::from(bits), Relaxed);
+            PRESS_UNTIL.store(now + for_ms.min(10_000), Relaxed);
+            tracing::info!(bits = format_args!("{bits:x}"), for_ms, "shop diag: buttons pressed by file");
+        }
+    }
+    if now < PRESS_UNTIL.load(Relaxed) { PRESS_BITS.load(Relaxed) as u16 } else { 0 }
+}
+
+static STAGE_UNTIL: AtomicU64 = AtomicU64::new(0);
+static STAGE_LINES: AtomicU64 = AtomicU64::new(0);
+
+// ---- A volume's name hidden (its entry in the names' table renamed), and shown again ----
+
+const VOLUME_NAMES_CAP: u64 = 0xAB5_D228;
+const VOLUME_NAMES: u64 = 0xAB5_D230;
+/// The entries renamed (address, the name they had).
+static HIDDEN: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+
+fn name_slot(name: u32, cap: u64) -> u64 {
+    let u = (name >> 16 ^ name).wrapping_mul(0x85EB_CA6B);
+    let u = (u >> 13 ^ u).wrapping_mul(0xC2B2_AE35);
+    u64::from(u >> 16 ^ u) & (cap - 1)
+}
+
+fn hide(text: &str) {
+    let name = u32::from_str_radix(text.trim(), 16).unwrap_or(0);
+    let b = super::base();
+    let cap = u64::from(peek::<u32>(b + VOLUME_NAMES_CAP).unwrap_or(0));
+    let table = peek::<u64>(b + VOLUME_NAMES).unwrap_or(0);
+    if name == 0 || cap == 0 || cap & (cap - 1) != 0 || table == 0 {
+        tracing::warn!(name = format_args!("{name:x}"), cap, "shop diag: hide refused");
+        return;
+    }
+    // All the entries of that name, as the table holds them.
+    for i in 0..cap {
+        if peek::<u32>(table + 16 * i) == Some(name) {
+            let obj = peek::<u64>(table + 16 * i + 8).unwrap_or(0);
+            tracing::info!(slot = i, obj = format_args!("{obj:x}"), number = format_args!("{:x}", peek::<u32>(obj + 0x10).unwrap_or(0)),
+                shape = format_args!("{:x}", peek::<u64>(obj + 0x18).unwrap_or(0)), "shop diag: volume entry");
+        }
+    }
+    // The one a lookup finds: renamed.
+    let mut i = name_slot(name, cap);
+    for _ in 0..cap {
+        match peek::<u32>(table + 16 * i) {
+            Some(0) | None => { tracing::warn!("shop diag: hide: no such volume"); return; }
+            Some(k) if k == name => {
+                // SAFETY: the table's entry, read just above; on the game thread.
+                unsafe { *((table + 16 * i) as *mut u32) = name ^ 0x5A5A_5A5A; }
+                if let Ok(mut h) = HIDDEN.lock() { h.push((table + 16 * i, name)); }
+                tracing::info!(name = format_args!("{name:x}"), slot = i, "shop diag: volume hidden");
+                return;
+            }
+            _ => i = (i + 1) & (cap - 1),
+        }
+    }
+}
+
+fn show() {
+    let Ok(mut h) = HIDDEN.lock() else { return };
+    for (at, name) in h.drain(..) {
+        // SAFETY: the entry renamed by `hide`.
+        if peek::<u32>(at) == Some(name ^ 0x5A5A_5A5A) { unsafe { *(at as *mut u32) = name; } }
+        tracing::info!(name = format_args!("{name:x}"), "shop diag: volume shown again");
+    }
+}
+
+static PUMP_LINES: AtomicU64 = AtomicU64::new(0);
+
+/// The game's own callers of the running code: the return addresses on the machine stack (image offsets).
+fn machine_callers() -> String {
+    let b = super::base();
+    let size = peek::<u32>(b + 0x3c).and_then(|pe| peek::<u32>(b + u64::from(pe) + 0x50)).map_or(0, u64::from);
+    let marker = 0u64;
+    let mut p = (&marker as *const u64 as u64) & !7;
+    let mut out: Vec<String> = Vec::new();
+    for _ in 0..6000 {
+        let Some(v) = peek::<u64>(p) else { break };
+        if v > b + 0x1000 && v < b + size {
+            let called = peek::<u8>(v - 5) == Some(0xE8) || peek::<u8>(v - 2) == Some(0xFF) || peek::<u8>(v - 3) == Some(0xFF) || peek::<u8>(v - 6) == Some(0xFF);
+            if called { out.push(format!("{:x}", v - b)); }
+        }
+        p += 8;
+        if out.len() >= 60 { break; }
+    }
+    out.join(" ")
+}

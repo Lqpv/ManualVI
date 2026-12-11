@@ -52,8 +52,9 @@
   (لمبة LAUNCH خضراء)، وفك LT تنطلق. وهو شغّال، LT و RT وأنت واقف لانش مو برن اوت.
 - **الأشرطة السوداء** (من المنيو): تشيل الأشرطة السوداء اللي فوق وتحت الصورة، وترجعها.
 - **قائمة تعديل الكراج (تجريبي)** (من المنيو): تفتح قائمة تعديل السيارة حقت اللعبة نفسها وأنت في أي مكان، بدون ما تروح
-  الكراج. أول مرة لازم تدخل كراج تعديل بسيارتك وتطلع منه عشان المود يتعرف عليه، وبعدها الزر ينفتح. وأنت راكب السيارة
-  اضغط الزر وانتظر شوي (من ثواني إلى نص دقيقة تقريباً) وتطلع القائمة والكاميرا عند سيارتك. تشتغل على نسخة اللعبة 1.0.2.1 بس.
+  الكراج. أول مرة لازم تدخل كراج تعديل بسيارتك وتطلع منه عشان المود يتعرف عليه، وبعدها الزر ينفتح. وأنت في مقعد
+  السواق اضغط الزر وتطلع القائمة والكاميرا عند سيارتك خلال ثانيتين تقريباً، قريب من الكراج أو بعيد عنه. تضغط الزر مرة
+  ثانية والقائمة مفتوحة يقفلها. وإذا الكراج ما يقبل السيارة الزر يكتب لك وما يعلّق. تشتغل على نسخة اللعبة 1.0.2.1 بس.
 - **الأداء** (من المنيو): لوحة جنب العداد فيها وقت 0-100 كم/س (أو 0-60 ميل/س) من الوقوف مع أفضل وقت، وأعلى
   سرعة، وقوة G الحين وأعلى قيمة. تشغّلها وتطفيها وتصفّر أرقامها من صفحة الأداء في المنيو.
 - **تبديل نوع الدفع** (من المنيو): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
@@ -71,8 +72,7 @@
 ### الرخصة
 
 كل الحقوق محفوظة © 2026 Lqpv (شوف ملف `LICENSE`). مسموح تنزّل الإصدارات الرسمية من هنا وتستخدمها مجاناً لنفسك.
-ممنوع تعيد نشره أو ترفعه في مكان ثاني أو تبيعه أو تنشر نسخة معدّلة منه بدون إذن. النسخ لين v1.4.1 نزلت تحت
-GPL-3.0 وتظل تحتها.
+ممنوع تعيد نشره أو ترفعه في مكان ثاني أو تبيعه أو تنشر نسخة معدّلة منه بدون إذن.
 
 </div>
 
@@ -127,8 +127,9 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
 - **Black bars** (in the menu): removes the black bars above and below the picture, or brings them back.
 - **Garage tuning menu (beta)** (in the menu): opens the game's own car tuning menu wherever you are, without
   driving to the garage. Drive into a tuning garage and out once first, so the mod learns it; the row then unlocks.
-  In your car, press it and wait a little (a few seconds to about half a minute): the menu opens with the camera at
-  your car. Game build 1.0.2.1 only.
+  In the driver's seat, press it: the menu opens with the camera at your car in about two seconds, near the garage
+  or far from it. Pressing the row again while the menu is open closes it, and when the garage does not take the
+  vehicle the row says so instead of hanging. Game build 1.0.2.1 only.
 - **Performance** (in the menu): a panel by the gauge with the time from a standstill to 100 km/h (or 60 mph) and
   the best, the top speed, and the G force now and its peak. Turned on / off and reset on the menu's Performance page.
 - **Drive layout** (in the menu): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the
@@ -163,5 +164,4 @@ copy target\release\manual6.dll package\
 ## License
 
 All rights reserved, © 2026 Lqpv (see `LICENSE`). Free to download from here and use for yourself; no
-redistributing, re-uploading, selling or publishing modified versions without permission. Versions up to
-v1.4.1 were released under GPL-3.0 and stay under it.
+redistributing, re-uploading, selling or publishing modified versions without permission.

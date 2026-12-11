@@ -354,7 +354,7 @@ impl Menu {
             Row::Garage => {
                 match manual_gearbox::shop::status() {
                     // Opened: this menu goes, so the garage's gets the pad.
-                    1 => {
+                    1 | 5 | 6 => {
                         manual_gearbox::shop::open();
                         self.open = false;
                     }

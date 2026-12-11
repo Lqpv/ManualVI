@@ -109,6 +109,11 @@ const NATIVE_POST_HEAD: [u8; 8] = [0x48, 0x8b, 0x84, 0x24, 0x90, 0x00, 0x00, 0x0
 /// The byte field store (opcode 99): mov rax, [r13]; movzx edx, byte [rsp+0x30].
 const STORE_BYTE: u64 = 0x3DE_72CB;
 const STORE_BYTE_HEAD: [u8; 9] = [0x49, 0x8b, 0x45, 0x00, 0x0f, 0xb6, 0x54, 0x24, 0x30];
+/// The interpreter's intrinsic call (opcode 138), just after it (neg rdi; shl rdi, 3; add [r13], rdi): `rax`
+/// result count, the code's stack `+0x30` the intrinsic's number, `+0xc0` its results; `rsi` is the call's
+/// place in the script's code, plus 2.
+const INTRINSIC_POST: u64 = 0x3DE_6E73;
+const INTRINSIC_POST_HEAD: [u8; 11] = [0x48, 0xf7, 0xdf, 0x48, 0xc1, 0xe7, 0x03, 0x49, 0x01, 0x7d, 0x00];
 /// A script thread's init (push rsi; push rdi; push rbp; push rbx; sub rsp, 0x28): `rdx` hash, `r8` arguments.
 const INIT: u64 = 0x1C1_8340;
 const INIT_HEAD: [u8; 8] = [0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28];
@@ -177,19 +182,49 @@ static HOLD: AtomicU8 = AtomicU8::new(0);
 /// From the zone event given until the garage is over (9 -> 0): the scene follows the car.
 static MOVING: AtomicU8 = AtomicU8::new(0);
 pub(crate) static CAR_AT: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+/// When our copy was given its garage (ms), until it takes the car (its 1 -> 2); 0 otherwise.
+static GIVEN_AT: AtomicU64 = AtomicU64::new(0);
+/// Since when our copy, given its garage, is being sent away (ms; 0 when it is not), and whether its
+/// "left the zone" event is still to be given.
+static LEAVING_AT: AtomicU64 = AtomicU64::new(0);
+static LEAVE_OWED: AtomicU8 = AtomicU8::new(0);
+/// When the garage last would not take the car (ms; 0 once asked again).
+static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
+/// When the garage last could not be got ready (ms; 0 once asked again), and whether this ask's way was
+/// logged.
+static FAILED_AT: AtomicU64 = AtomicU64::new(0);
+static ROUTE_SAID: AtomicU8 = AtomicU8::new(0);
+/// A garage takes the car it is given at once; one it has not taken after this long (ms), it never will
+/// (an emergency vehicle, or the player on foot).
+const CAR_WAIT_MS: u64 = 1_500;
+/// How long a copy sent away is given to go back to waiting (ms).
+const LEAVE_MS: u64 = 6_000;
+/// How long the menu says the car was not taken (ms).
+const REFUSED_SHOWN_MS: u64 = 15_000;
 /// Entity places asked by any script: (handle words) -> (times asked, last place); the player's is the most asked.
 static PLACES: Mutex<Option<HashMap<(u64, u64), (u64, [f32; 3])>>> = Mutex::new(None);
 
-/// For the menu: 0 locked (no garage visited yet), 1 ready, 2 opening, 3 open.
+/// For the menu: 0 locked (no garage visited yet), 1 ready, 2 opening, 3 open, 4 closing, 5 ready after
+/// the garage would not take the car, 6 ready after the garage could not be got ready.
 pub(crate) fn status() -> u8 {
-    if MOVING.load(Relaxed) != 0 {
+    if LEAVING_AT.load(Relaxed) != 0 {
+        4
+    } else if MOVING.load(Relaxed) != 0 {
         3
     } else if PHASE.load(Relaxed) != 0 || ARMED_AT.load(Relaxed) != 0 {
         2
     } else if HOOKED.load(Relaxed) == 1 && LARP_TLS.load(Relaxed) != TLS_UNKNOWN && ZONE.load(Relaxed) != 0
         && SPOT_AT[0].load(Relaxed) != 0
         && (KEPT.load(Relaxed) != 0 && SEEN_MODULE.load(Relaxed) != 0 || far_ready()) {
-        1
+        let refused = REFUSED_AT.load(Relaxed);
+        let failed = FAILED_AT.load(Relaxed);
+        if refused != 0 && super::ms().saturating_sub(refused) < REFUSED_SHOWN_MS {
+            5
+        } else if failed != 0 && super::ms().saturating_sub(failed) < REFUSED_SHOWN_MS {
+            6
+        } else {
+            1
+        }
     } else {
         0
     }
@@ -197,7 +232,10 @@ pub(crate) fn status() -> u8 {
 
 /// From the menu: opens the garage menu where the car is (when ready).
 pub(crate) fn open() {
-    if status() != 1 { return; }
+    if !matches!(status(), 1 | 5 | 6) { return; }
+    REFUSED_AT.store(0, Relaxed);
+    FAILED_AT.store(0, Relaxed);
+    ROUTE_SAID.store(0, Relaxed);
     PHASE_AT.store(super::ms(), Relaxed);
     PHASE.store(1, Relaxed);
     tracing::info!("garage menu: asked");
@@ -207,12 +245,40 @@ pub(crate) fn open() {
 pub(crate) fn cancel() {
     PHASE.store(0, Relaxed);
     ARMED_AT.store(0, Relaxed);
-    HOLD.store(0, Relaxed);
-    MOVING.store(0, Relaxed);
-    SCENE_CAMERA.store(0, Relaxed);
     FAR_STEP.store(0, Relaxed);
+    // A copy that has its garage is sent away first: left as it is, it would go on with the visit later
+    // (once the player sits in a car it takes), with nothing of ours in place any more.
+    if MOVING.load(Relaxed) != 0 {
+        if LEAVING_AT.load(Relaxed) == 0 {
+            leave(super::ms());
+            tracing::info!("garage menu: cancelled: the garage is told the car left");
+        }
+        return;
+    }
+    HOLD.store(0, Relaxed);
+    MAKING_SINCE.store(0, Relaxed);
+    SCENE_CAMERA.store(0, Relaxed);
     VOLUMES_DROP.store(1, Relaxed);
     tracing::info!("garage menu: cancelled");
+}
+
+/// Our copy, given its garage, is to be told it left the zone; the run stays as it is (the scene's moves
+/// skipped, the car stage closed) until the copy is back to waiting, or [`LEAVE_MS`] at most.
+fn leave(now: u64) {
+    GIVEN_AT.store(0, Relaxed);
+    MAKING_SINCE.store(0, Relaxed);
+    HOLD.store(0, Relaxed);
+    LEAVE_OWED.store(1, Relaxed);
+    LEAVING_AT.store(now.max(1), Relaxed);
+}
+
+/// The copy sent away is back to waiting (or was given long enough): the run is over.
+fn leave_done() {
+    if LEAVING_AT.swap(0, Relaxed) == 0 { return; }
+    LEAVE_OWED.store(0, Relaxed);
+    SCENE_CAMERA.store(0, Relaxed);
+    if MOVING.swap(0, Relaxed) != 0 { VOLUMES_DROP.store(1, Relaxed); }
+    tracing::info!("garage menu: closed");
 }
 
 fn spot() -> [f32; 3] {
@@ -274,7 +340,8 @@ pub(crate) fn install() {
         && checked(RELEASE, &RELEASE_HEAD).is_some() && checked(START, &START_HEAD).is_some()
         && checked(NATIVE_PRE, &NATIVE_PRE_HEAD).is_some() && checked(NATIVE_POST, &NATIVE_POST_HEAD).is_some()
         && checked(STORE_BYTE, &STORE_BYTE_HEAD).is_some() && checked(INIT, &INIT_HEAD).is_some()
-        && checked(ALLOC, &ALLOC_HEAD).is_some() && checked(ROOT, &ROOT_HEAD).is_some();
+        && checked(ALLOC, &ALLOC_HEAD).is_some() && checked(ROOT, &ROOT_HEAD).is_some()
+        && checked(INTRINSIC_POST, &INTRINSIC_POST_HEAD).is_some();
     if !all {
         HOOKED.store(2, Relaxed);
         tracing::warn!("garage menu: the game's code is not as expected: off");
@@ -292,6 +359,7 @@ pub(crate) fn install() {
             .and_then(|_| hook_inside(b + NATIVE_PRE as usize, &NATIVE_PRE_HEAD, on_native_pre))
             .and_then(|_| hook_inside(b + NATIVE_POST as usize, &NATIVE_POST_HEAD, on_native))
             .and_then(|_| hook_inside(b + STORE_BYTE as usize, &STORE_BYTE_HEAD, with_rsi(on_store_byte)))
+            .and_then(|_| hook_inside(b + INTRINSIC_POST as usize, &INTRINSIC_POST_HEAD, with_rsi(on_intrinsic)))
     };
     match r {
         Ok(()) => {
@@ -364,6 +432,7 @@ unsafe extern "C" fn on_native_pre(regs: *mut Regs) {
     if MOVING.load(Relaxed) == 0 { return; }
     {
         let (handler, args, _, argc, _) = native_slots(regs);
+        making_pre(handler, args, argc);
         view_pre(handler, args, argc);
         scene_pre(handler, args, argc);
     }
@@ -392,6 +461,8 @@ unsafe extern "C" fn on_native(regs: *mut Regs) {
     anchor_post(handler, args, argc, ret, retc);
     view_post(handler, args, argc, ret, retc);
     scene_post(handler, ret, retc);
+    car_stage_post(handler, ret, retc);
+    wake_post();
     rig_post(handler, args, argc);
     // Any script asking an entity's place: kept per handle (the player's is the most asked).
     if handler == PLACE_OF && args != 0 && ret != 0 {
@@ -415,8 +486,23 @@ unsafe extern "C" fn on_native(regs: *mut Regs) {
     let event = zone_event(handler, args, argc);
     // Our copies once their garage is over (and older ones): they would play a real visit too; their zone
     // events read as nothing.
+    // Our copy being sent away: its next zone event is "left the garage's zone".
+    if ours && LEAVE_OWED.load(Relaxed) != 0 {
+        if let Some(data) = event {
+            if LEAVE_OWED.swap(0, Relaxed) != 0 {
+                // SAFETY: the call's data buffer (12 bytes) and result slot.
+                unsafe {
+                    *data = [zone().0, zone().1, 0];
+                    if ret != 0 && retc > 0 { *(ret as *mut u64) = 0; }
+                }
+                tracing::info!(tid, "garage menu: the garage is told the car left");
+            }
+            return;
+        }
+    }
     if let Some(data) = event {
-        let idle = ARMED_AT.load(Relaxed) == 0 && HOLD.load(Relaxed) == 0 && MOVING.load(Relaxed) == 0;
+        let idle = ARMED_AT.load(Relaxed) == 0 && HOLD.load(Relaxed) == 0
+            && (MOVING.load(Relaxed) == 0 || LEAVING_AT.load(Relaxed) != 0);
         if ours && idle || !ours && RETIRED.lock().map(|r| r.contains(&tid)).unwrap_or(false) {
             // SAFETY: the call's data buffer (12 bytes), just filled.
             unsafe { *data = [0, 0, 0]; }
@@ -454,6 +540,8 @@ unsafe extern "C" fn on_native(regs: *mut Regs) {
                 HOLD.store(1, Relaxed);
                 capture_car();
                 MOVING.store(1, Relaxed);
+                GIVEN_AT.store(super::ms().max(1), Relaxed);
+                making_begins();
                 tracing::info!(tid, asked = INJECTED.swap(0, Relaxed), "garage menu: garage given");
                 #[cfg(feature = "shop-diag")]
                 super::shop_diag::given(spot());
@@ -518,11 +606,19 @@ unsafe extern "C" fn on_store_byte(regs: *mut Regs, _rsi: u64) {
                 tracing::info!(zone = format_args!("{:x}", z as u32), "garage menu: garage learnt");
             }
         }
+        // Our copy took the car it was given (1 -> 2).
+        if ours && old == 1 && value == 2 { GIVEN_AT.store(0, Relaxed); }
+        // Our copy sent away, back to waiting.
+        if ours && value == 0 && (old == 1 || old == 9) && LEAVING_AT.load(Relaxed) != 0 { leave_done(); }
         // The menu left (5 -> 7): the drive out waits for the real "left the zone".
         if old == 5 && value == 7 { HOLD.store(0, Relaxed); }
         // The visit over (9 -> 0).
         if old == 9 && value == 0 {
             ZONE_OPEN.store(1, Relaxed);
+            MAKING_SINCE.store(0, Relaxed);
+            GIVEN_AT.store(0, Relaxed);
+            LEAVE_OWED.store(0, Relaxed);
+            LEAVING_AT.store(0, Relaxed);
             if MOVING.swap(0, Relaxed) != 0 { VOLUMES_DROP.store(1, Relaxed); SCENE_CAMERA.store(0, Relaxed); tracing::info!("garage menu: over"); }
         }
     }
@@ -656,6 +752,14 @@ unsafe extern "C" fn on_run(regs: *mut Regs, _rsi: u64) {
         VOLUMES_DROP.store(1, Relaxed);
         tracing::info!("garage menu: no zone event came: stopped waiting");
     }
+    let given = GIVEN_AT.load(Relaxed);
+    if given != 0 && now.saturating_sub(given) > CAR_WAIT_MS && GIVEN_AT.swap(0, Relaxed) != 0 && LEAVING_AT.load(Relaxed) == 0 {
+        REFUSED_AT.store(now.max(1), Relaxed);
+        leave(now);
+        tracing::info!("garage menu: the garage does not take this car: stopped");
+    }
+    let leaving = LEAVING_AT.load(Relaxed);
+    if leaving != 0 && now.saturating_sub(leaving) > LEAVE_MS { leave_done(); }
     let phase = PHASE.load(Relaxed);
     if phase == 0 && VOLUMES_DROP.load(Relaxed) == 0 { return; }
     // SAFETY: the trampoline's saved registers.
@@ -669,18 +773,26 @@ unsafe extern "C" fn on_run(regs: *mut Regs, _rsi: u64) {
         if now.saturating_sub(PHASE_AT.load(Relaxed)) > 30_000 {
             PHASE.store(0, Relaxed);
             FAR_STEP.store(0, Relaxed);
+            FAILED_AT.store(now.max(1), Relaxed);
             tracing::warn!("garage menu: the main script never came to its place: gave up");
             return;
         }
         // No visit this game: the garage's place is made far away, and the game's own worldshops start
         // (the main script's request for it) teaches what a visit would.
-        let far = far_ready() && !near_garage();
+        // Near the garage with no worldshops start seen this game (the game starts it closer still): as
+        // from far away, with the game's own place.
+        let near = near_garage();
+        let far = far_ready() && (!near || KEPT.load(Relaxed) == 0);
         USE_FAR.store(u8::from(far), Relaxed);
         let kept = if far { FAR_KEPT.load(Relaxed) } else { KEPT.load(Relaxed) };
+        if ROUTE_SAID.swap(1, Relaxed) == 0 {
+            tracing::info!(near, far, known = kept != 0, module = SEEN_MODULE.load(Relaxed) != 0, "garage menu: the way taken");
+        }
         if kept == 0 || SEEN_MODULE.load(Relaxed) == 0 {
             if far && FAR_STEP.swap(1, Relaxed) == 0 && !make_place() {
                 PHASE.store(0, Relaxed);
                 FAR_STEP.store(0, Relaxed);
+                FAILED_AT.store(now.max(1), Relaxed);
             }
             return;
         }
@@ -718,6 +830,8 @@ unsafe extern "C" fn on_run(regs: *mut Regs, _rsi: u64) {
                 OUR_TID.store(tid as u64, Relaxed);
                 if tid != 0 { ARMED_AT.store(now.max(1), Relaxed); }
                 tracing::info!(tid, "garage menu: started, waiting for a zone event");
+                #[cfg(feature = "shop-diag")]
+                super::shop_diag::started();
             }
         }
         _ => { VOLUMES_DROP.store(1, Relaxed); tracing::warn!("garage menu: worldshops did not load") }
@@ -756,6 +870,10 @@ const KNOWN_VOLUMES: [(u32, u32); 2] = [(0x4AF2_946E, 0x81BD_5C83), (0xABEF_C500
 /// Natives and functions used (first bytes checked before each use).
 const MAKE_PLACE: u64 = 0x4A9_65A0;
 const MAKE_PLACE_HEAD: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x40, 0x83, 0x79, 0x10];
+/// The location a guid has (guid, out handle), 1 when there is one: near the garage the game's own stands
+/// and none is made (0x4a965a0 answers 0 then).
+const FIND_PLACE: u64 = 0x4A9_6840;
+const FIND_PLACE_HEAD: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x30, 0x83, 0x79, 0x10];
 const PLACE_VALID: u32 = 0x4A8_8F70;
 /// The main script's place event handler: its "valid" question (code offset in its code part).
 const PLACE_VALID_AT: u64 = 0x2E_70F0;
@@ -842,8 +960,16 @@ fn make_place() -> bool {
     let guid = [GUID[0].load(Relaxed), GUID[1].load(Relaxed)];
     let mut out = [0u64; 4];
     let ret = call_with(b + MAKE_PLACE, &mut [guid[0], guid[1], out.as_mut_ptr() as u64, 0, 0, 0]);
-    let handle = out[0] & 0xffff_ffff;
-    if ret[0] as u32 != 8 || handle == 0 {
+    let mut handle = out[0] & 0xffff_ffff;
+    let mut found = false;
+    // The game's own stands (the player is near the garage): that one, told again.
+    if ret[0] as u32 == 0 && head_ok(FIND_PLACE, &FIND_PLACE_HEAD) {
+        let mut own = [0u64; 4];
+        let has = call_with(b + FIND_PLACE, &mut [guid[0], guid[1], own.as_mut_ptr() as u64]);
+        handle = own[0] & 0xffff_ffff;
+        found = has[0] & 0xff == 1 && handle != 0 && handle != 0xffff_ffff;
+    }
+    if !found && (ret[0] as u32 != 8 || handle == 0) {
         tracing::warn!(answer = ret[0] as u32, "garage menu: far: the garage's place was not made");
         return false;
     }
@@ -868,7 +994,7 @@ fn make_place() -> bool {
         scope_out(&mut keep);
         info
     };
-    tracing::info!(handle = format_args!("{handle:x}"), told = info != 0, "garage menu: far: garage place made");
+    tracing::info!(handle = format_args!("{handle:x}"), told = info != 0, found, "garage menu: far: garage place made");
     info != 0
 }
 
@@ -995,7 +1121,7 @@ const EVENT_TYPES: u32 = 0x29C_C290;
 static CURSOR_BEFORE: AtomicU64 = AtomicU64::new(0);
 
 fn waiting_copy() -> Option<u32> {
-    if ARMED_AT.load(Relaxed) == 0 { return None; }
+    if ARMED_AT.load(Relaxed) == 0 && LEAVE_OWED.load(Relaxed) == 0 { return None; }
     let (hash, tid, _) = running();
     (hash == WORLDSHOPS && tid != 0 && u64::from(tid) == OUR_TID.load(Relaxed)).then_some(tid)
 }
@@ -1028,6 +1154,108 @@ fn inject_post(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
     }
     INJECTED.fetch_add(1, Relaxed);
 }
+// ---- The waiting copy woken ----
+//
+// The game runs a script's event pump only on a frame whose event queue holds an event of a type that
+// script's thread has asked for (its dispatcher, around image offset 0x546c14f, asks each group "any of
+// these?" with the thread's list, and only then calls the pump). A copy of worldshops waiting for its zone
+// has asked for few types: far away our own volumes bring it one within a second, but near the garage (its
+// own volumes standing, the car outside them) nothing comes, and the zone event we hand it waited for a
+// chance one: seconds, up to a minute. So while our copy waits (for its zone, or to be told the car left),
+// its thread also asks for two types that come several times a second (each carries one entity). worldshops
+// never asks for them itself and has no handler for them: its pump skips them. They leave the list as soon
+// as the wait is over.
+
+/// In a thread's info: its asked event types, 16 bytes a group (room u32, count u32, the types' ids).
+const THREAD_EVENTS: u64 = 0x4B8;
+/// The game's own "this thread asks for this type" (the list, the group, the type's name): it grows the list.
+const ASK_EVENT: u64 = 0x124_C9C0;
+const ASK_EVENT_HEAD: [u8; 8] = [0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28];
+/// The first group's types' names: a type's id is its place here (0x2bd of them).
+const EVENT_NAMES: u64 = 0x630_7790;
+const EVENT_NAMES_COUNT: u64 = 0x2BD;
+/// Where the zone event's name stands there (the table is as we know it).
+const ZONE_EVENT_ID: u64 = 0x17D;
+/// Types that come all the time and say nothing to worldshops, the most frequent first.
+const WAKE_TYPES: [u32; 2] = [0x2BDD_985F, 0x90F4_8BEB];
+/// The thread whose list holds our types (0 none), and which of them are ours there (a bit each).
+static WAKE_TID: AtomicU64 = AtomicU64::new(0);
+static WAKE_OURS: AtomicU8 = AtomicU8::new(0);
+static WAKE_TRIED_AT: AtomicU64 = AtomicU64::new(0);
+
+fn event_id(name: u32) -> Option<u32> {
+    let table = base() + EVENT_NAMES;
+    (1..EVENT_NAMES_COUNT).find(|i| peek::<u32>(table + 4 * i) == Some(name)).map(|i| i as u32)
+}
+
+/// A thread's first group list (its address, count, types), when it looks right.
+fn thread_events(tid: u32) -> Option<(u64, u32, u64)> {
+    let b = base();
+    if !head_ok(PLAYER_INFO, &PLAYER_INFO_HEAD) || !head_ok(ASK_EVENT, &ASK_EVENT_HEAD) { return None; }
+    if peek::<u32>(b + EVENT_NAMES + 4 * ZONE_EVENT_ID) != Some(ZONE_EVENT as u32) { return None; }
+    // SAFETY: the game's thread lookup by id (first bytes checked), on the game thread.
+    let info = unsafe {
+        let f: extern "C" fn(u32) -> u64 = std::mem::transmute((b + PLAYER_INFO) as usize);
+        f(tid)
+    };
+    if info == 0 { return None; }
+    let list = info + THREAD_EVENTS;
+    let (room, count, types) = (peek::<u32>(list)?, peek::<u32>(list + 4)?, peek::<u64>(list + 8)?);
+    // A copy waiting for its zone has asked for that event at least.
+    let asked = (0..u64::from(count)).any(|i| peek::<u32>(types + 4 * i) == Some(ZONE_EVENT_ID as u32));
+    (types > 0x10000 && count != 0 && count <= room && room < 0x400 && asked).then_some((list, count, types))
+}
+
+/// After any native call: our copy's thread asks for the frequent types while it waits, and no more after.
+fn wake_post() {
+    let woken = WAKE_TID.load(Relaxed);
+    let waiting = ARMED_AT.load(Relaxed) != 0 || LEAVE_OWED.load(Relaxed) != 0;
+    if woken == 0 && !waiting { return; }
+    let (hash, tid, _) = running();
+    if hash != WORLDSHOPS || tid == 0 || u64::from(tid) != OUR_TID.load(Relaxed) { return; }
+    if waiting && woken == u64::from(tid) { return; }
+    if !waiting && woken != u64::from(tid) { WAKE_TID.store(0, Relaxed); return; }
+    // Not at every call: until the copy has asked for its zone event the list is looked at now and then.
+    let now = super::ms();
+    if waiting && now < WAKE_TRIED_AT.load(Relaxed) + 50 { return; }
+    WAKE_TRIED_AT.store(now, Relaxed);
+    let Some((list, before, _)) = thread_events(tid) else {
+        // Not as we know it (or not yet): left alone.
+        if !waiting { WAKE_TID.store(0, Relaxed); }
+        return;
+    };
+    let has = |id: u32, count: u32, types: u64| (0..u64::from(count)).find(|i| peek::<u32>(types + 4 * i) == Some(id));
+    let mut ours = if waiting { 0 } else { WAKE_OURS.load(Relaxed) };
+    for (bit, name) in WAKE_TYPES.into_iter().enumerate() {
+        let Some(id) = event_id(name) else { continue };
+        let (Some(count), Some(types)) = (peek::<u32>(list + 4), peek::<u64>(list + 8)) else { break };
+        match (waiting, has(id, count, types)) {
+            (true, None) => {
+                // SAFETY: the game's own asking (first bytes checked), for the running thread, on its turn.
+                unsafe {
+                    let ask: extern "C" fn(u64, i32, u32) = std::mem::transmute((base() + ASK_EVENT) as usize);
+                    ask(list, 0, name);
+                }
+                ours |= 1 << bit;
+            }
+            // Only what we added leaves: the last one takes its place.
+            (false, Some(i)) if ours & 1 << bit != 0 && count > 1 => {
+                let last = peek::<u32>(types + 4 * u64::from(count - 1)).unwrap_or(id);
+                // SAFETY: the running thread's own list (read just above), changed on its own turn.
+                unsafe {
+                    *((types + 4 * i) as *mut u32) = last;
+                    *((list + 4) as *mut u32) = count - 1;
+                }
+                ours &= !(1 << bit);
+            }
+            _ => {}
+        }
+    }
+    WAKE_OURS.store(ours, Relaxed);
+    WAKE_TID.store(if waiting { u64::from(tid) } else { 0 }, Relaxed);
+    tracing::info!(tid, waiting, before, count = peek::<u32>(list + 4).unwrap_or(0), "garage menu: the waiting copy's wake-up types");
+}
+
 /// How many times the waiting copy was handed the zone event before it took it (for the log).
 static INJECTED: AtomicU64 = AtomicU64::new(0);
 
@@ -1129,6 +1357,107 @@ fn view_post(handler: u32, args: u64, argc: u32, ret: u64, retc: u32) {
     }
 }
 
+// ---- The car stage: closed to copies that are not running ----
+//
+// A copy given its garage waits (state 1, function 0x6c39a) until the player sits in a car the garage
+// takes, then goes on with the visit. One of ours whose run was stopped there (cancelled, or the car not
+// taken), and our older ones, must never go on: their "is the player in the car?" (0x4bf62c0 at 0x6c581)
+// reads as no.
+const IN_CAR: u32 = 0x4BF_62C0;
+const IN_CAR_AT: u64 = 0x6_C581;
+
+fn car_stage_post(handler: u32, ret: u64, retc: u32) {
+    if handler != IN_CAR || ret == 0 || retc == 0 { return; }
+    let (hash, tid, obj) = running();
+    if hash != WORLDSHOPS || tid == 0 || code_at(obj) != IN_CAR_AT { return; }
+    let stopped = if u64::from(tid) == OUR_TID.load(Relaxed) {
+        LEAVING_AT.load(Relaxed) != 0 || ARMED_AT.load(Relaxed) == 0 && HOLD.load(Relaxed) == 0 && MOVING.load(Relaxed) == 0
+    } else {
+        RETIRED.lock().map(|r| r.contains(&tid)).unwrap_or(false)
+    };
+    // SAFETY: the call's result slot, just written.
+    if stopped { unsafe { *(ret as *mut u64) = 0; } }
+}
+
+// ---- The menu's making: not spread over frames ----
+//
+// Given its garage, worldshops makes the menu's content (every part the car can take, each checked against
+// what the player has) in its shared library, a little each frame: a loop there adds a cost for each step
+// and, at 350, awaits the script's "next frame" object (0x99f19d); another awaits it every 10 items
+// (0x5aa5a3); 41 places in all. That is some 190 frames, 6 seconds, which the game hides behind the
+// drive-in scene we skip. While our garage's menu is being made, "is that await done?" (intrinsic 0x2e00
+// right after the load of the "next frame" object) reads as yes, so the work goes on in the same frame; once
+// a frame's work has lasted [`TURN_US`], the answer is left as it is and the script waits a frame as it
+// would, so the game keeps drawing.
+const IS_DONE: u16 = 0x2E00;
+/// The script code of "is it done?" and, 19 or 20 bytes before it, of the load of the "next frame" object.
+const IS_DONE_CODE: [u8; 4] = [0xe2, 0x48, 0x85, 0xb2];
+const NEXT_FRAME_CODE: [u8; 7] = [0xb3, 0xa2, 0xaa, 0x94, 0x88, 0xb6, 0xc1];
+const NEXT_FRAME_BACK: [u64; 2] = [19, 20];
+/// How long one frame's share of the making may last (microseconds).
+const TURN_US: u64 = 40_000;
+/// The making never lasts longer than this (ms): after it, nothing is changed any more.
+const MAKING_MS: u64 = 20_000;
+/// Since when the menu is being made (ms; 0 when it is not).
+static MAKING_SINCE: AtomicU64 = AtomicU64::new(0);
+/// When this frame's share began (microseconds; 0: with the next await).
+static TURN_AT: AtomicU64 = AtomicU64::new(0);
+static MAKING_SKIPS: AtomicU64 = AtomicU64::new(0);
+static MAKING_TURNS: AtomicU64 = AtomicU64::new(0);
+
+fn making_begins() {
+    TURN_AT.store(0, Relaxed);
+    MAKING_SKIPS.store(0, Relaxed);
+    MAKING_TURNS.store(0, Relaxed);
+    MAKING_SINCE.store(super::ms().max(1), Relaxed);
+}
+
+/// Before a native call: the menu's first "stop showing script cameras" is the end of its making.
+fn making_pre(handler: u32, args: u64, argc: u32) {
+    if handler != SHOW_CAMERAS || args == 0 || argc == 0 || MAKING_SINCE.load(Relaxed) == 0 { return; }
+    let Some(obj) = ours_moving() else { return };
+    if !MENU_HIDES_AT.contains(&code_at(obj)) { return; }
+    let since = MAKING_SINCE.swap(0, Relaxed);
+    if since == 0 { return; }
+    tracing::info!(ms = super::ms().saturating_sub(since), waits_skipped = MAKING_SKIPS.load(Relaxed), frames = MAKING_TURNS.load(Relaxed),
+        "garage menu: the menu is made");
+}
+
+/// After an intrinsic call: while our menu is being made, its awaits of the next frame read as done.
+unsafe extern "C" fn on_intrinsic(regs: *mut Regs, rsi: u64) {
+    let since = MAKING_SINCE.load(Relaxed);
+    if since == 0 { return; }
+    // SAFETY: the code's stack (the trampoline gives its first word as `ret`): the handler's operand and
+    // its result slot; the script code the interpreter is at, a call's length and its function's start
+    // before it.
+    unsafe {
+        let sp = std::ptr::addr_of!((*regs).ret) as u64;
+        if *((sp + 0x30) as *const u16) != IS_DONE || (*regs).rax != 1 { return; }
+        let done = (sp + 0xc0) as *mut u64;
+        if *(done as *const u8) != 0 { return; }
+        if ours_moving().is_none() { return; }
+        let at = rsi.wrapping_sub(2);
+        if *(at as *const [u8; 4]) != IS_DONE_CODE { return; }
+        if !NEXT_FRAME_BACK.iter().any(|back| *((at - back) as *const [u8; 7]) == NEXT_FRAME_CODE) { return; }
+        if super::ms().saturating_sub(since) > MAKING_MS {
+            MAKING_SINCE.store(0, Relaxed);
+            tracing::warn!("garage menu: the menu's making took too long: left to the game");
+            return;
+        }
+        let now = super::START.elapsed().as_micros() as u64;
+        let began = TURN_AT.load(Relaxed);
+        if began == 0 {
+            TURN_AT.store(now.max(1), Relaxed);
+            MAKING_TURNS.fetch_add(1, Relaxed);
+        } else if now.saturating_sub(began) > TURN_US {
+            TURN_AT.store(0, Relaxed);
+            return;
+        }
+        *done = 1;
+        MAKING_SKIPS.fetch_add(1, Relaxed);
+    }
+}
+
 // ---- The drive-in scene: skipped ----
 //
 // Given its garage, worldshops plays a drive-in scene (0x478e9): the car is put at the scene's start
@@ -1139,9 +1468,12 @@ fn view_post(handler: u32, args: u64, argc: u32, ret: u64, retc: u32) {
 // menu opens at once.
 const CAMERA_MOVING: u32 = 0x3CD_3B40;
 const SCENE_WAITS_AT: u64 = 0x4_7CC0;
-/// (native, where in worldshops, slots): calls whose first entities (2 slots each) are emptied. The drive
-/// task names the player and the car: with only the player emptied it is still given.
-const SCENE_MOVES: [(u32, u64, u64); 3] = [(0x3C1_35B0, 0x4_7A8D, 2), (0x4A9_5DE0, 0x4_7C32, 4), (0x4A9_6F40, 0x4_775D, 2)];
+/// (native, where in worldshops, slots): calls whose first slots are emptied. The entities take 2 slots each;
+/// the drive task names the player and the car (with only the player emptied it is still given). The last is
+/// the scene showing its camera (0x3cd5ee0 at 0x47bcc): told "do not show", so the view stays the player's
+/// until the menu opens (which then shows that camera, see `view_pre`).
+const SCENE_MOVES: [(u32, u64, u64); 4] =
+    [(0x3C1_35B0, 0x4_7A8D, 2), (0x4A9_5DE0, 0x4_7C32, 4), (0x4A9_6F40, 0x4_775D, 2), (SHOW_CAMERAS, 0x4_7BCC, 1)];
 static SCENE_LINES: AtomicU64 = AtomicU64::new(0);
 
 fn scene_pre(handler: u32, args: u64, argc: u32) {
@@ -1152,7 +1484,7 @@ fn scene_pre(handler: u32, args: u64, argc: u32) {
     if u64::from(argc) < slots { return; }
     // SAFETY: the call's first argument slots on the script's stack (argc of them, at least `slots`).
     unsafe { for i in 0..slots { *((args + 8 * i) as *mut u64) = 0; } }
-    if SCENE_LINES.fetch_add(1, Relaxed) < 4 { tracing::info!(at = format_args!("{at:x}"), "garage menu: the scene's move is skipped"); }
+    if SCENE_LINES.fetch_add(1, Relaxed) < 6 { tracing::info!(at = format_args!("{at:x}"), "garage menu: the scene's move is skipped"); }
 }
 
 fn scene_post(handler: u32, ret: u64, retc: u32) {

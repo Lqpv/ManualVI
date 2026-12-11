@@ -246,7 +246,24 @@ unsafe extern "system" fn get_state(slot: u32, state: *mut XINPUT_STATE) -> u32 
     // SAFETY: the original XInputGetState, saved before the import was redirected here.
     let original: GetState = unsafe { std::mem::transmute(ORIGINAL.load(Relaxed)) };
     // SAFETY: larp's own arguments.
-    let result = unsafe { original(slot, state) };
+    #[allow(unused_mut)]
+    let mut result = unsafe { original(slot, state) };
+    // Test builds: buttons pressed from a file, on the first pad (there or not).
+    #[cfg(feature = "shop-diag")]
+    if slot == 0 && !state.is_null() {
+        let held = manual_gearbox::shop_diag::press();
+        if held != 0 {
+            // SAFETY: larp's own state block.
+            unsafe {
+                if result != 0 {
+                    std::ptr::write_bytes(state, 0, 1);
+                    result = 0;
+                }
+                (*state).Gamepad.wButtons |= held;
+                (*state).dwPacketNumber = (*state).dwPacketNumber.wrapping_add(u32::from(held));
+            }
+        }
+    }
     if result != 0 || state.is_null() || !INSTALLED.load(Relaxed) {
         return result;
     }
