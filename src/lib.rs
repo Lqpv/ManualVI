@@ -290,6 +290,12 @@ unsafe extern "system" fn get_state(slot: u32, state: *mut XINPUT_STATE) -> u32 
 unsafe fn hook_import(dll: &str, name: &[u8], to: usize, keep: &AtomicUsize) -> usize {
     // SAFETY: the main module, a PE image in memory.
     let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    // SAFETY: as the caller's.
+    unsafe { hook_import_in(base, dll, name, to, keep) }
+}
+
+/// The same, in the import table of the module loaded at `base`.
+pub(crate) unsafe fn hook_import_in(base: usize, dll: &str, name: &[u8], to: usize, keep: &AtomicUsize) -> usize {
     let rd32 = |at: usize| unsafe { (at as *const u32).read_unaligned() };
     let rd64 = |at: usize| unsafe { (at as *const u64).read_unaligned() };
     let nt = base + rd32(base + 0x3c) as usize;

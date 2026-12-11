@@ -110,7 +110,7 @@ fn trace_out(target: u64, old: u8, value: u8) {
 /// After any native call: the main script's go to the ring.
 pub(crate) fn native(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
     if handler == 0x3C0_9D00 && args != 0 {
-        if let (Some(a0), Some(a1)) = (peek::<u64>(args), peek::<u64>(args + 8)) { super::kits::test_with(a0, a1); }
+        if let (Some(a0), Some(a1)) = (peek::<u64>(args), peek::<u64>(args + 8)) { super::kits::test_with(a0, a1); super::kits::stress_with(a0, a1); }
     }
     let (hash, tid, obj) = running();
     if hash == WORLDSHOPS {
@@ -122,6 +122,15 @@ pub(crate) fn native(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
                 // SAFETY: the native's answer slot, the interpreter's, right after the call.
                 unsafe { *(ret as *mut u64) = 1; }
                 if SEAT_LINES.fetch_add(1, Relaxed) < 5 { tracing::info!(at = format_args!("{at:x}"), "shop diag: worldshops told the player is in a car"); }
+            }
+        }
+        // Every change of a vehicle's parts, by any script, written at once (so a crash loses none).
+        if matches!(handler, 0x4A7_E390 | 0x4A8_CF40 | 0x4A8_C600 | 0x4A8_4430 | 0x4A7_E950 | 0x4A9_3DF0) {
+            use std::io::Write as _;
+            let a: [u64; 4] = core::array::from_fn(|i| if args != 0 && (i as u32) < argc { peek::<u64>(args + 8 * i as u64).unwrap_or(0) } else { 0 });
+            let what = match handler { 0x4A7_E390 => "add", 0x4A8_CF40 => "remove", 0x4A8_C600 => "preload", 0x4A8_4430 => "list", 0x4A7_E950 => "preset", _ => "modkit" };
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(logs().join("manual6-modcalls.txt")) {
+                let _ = writeln!(f, "{} {tid} {what} {:x} {:x} {:x} {:x}", super::ms(), a[0], a[1], a[2], a[3]);
             }
         }
         if tid != 0 && tid as u64 == OUR_TID.load(Relaxed) && CALLLOG.load(Relaxed) != 0 { calllog(obj, handler, args, ret, argc, retc); }
@@ -455,6 +464,34 @@ pub(crate) fn main_turn() {
     if let Some(rest) = text.trim().strip_prefix("hide ") { return hide(rest); }
     if text.trim() == "show" { return show(); }
     if text.trim() == "dump" { return dump_mods(); }
+    if let Some(rest) = text.trim().strip_prefix("wantkit ") {
+        let kit = u32::from_str_radix(rest.trim(), 16).unwrap_or(0);
+        super::kits::WANT_KIT.store(kit, Relaxed);
+        tracing::info!(kit = format_args!("{kit:08x}"), "shop diag: the tests take only a vehicle with this kit");
+        return;
+    }
+    if let Some(rest) = text.trim().strip_prefix("skey ") {
+        return skey(rest);
+    }
+    if let Some(rest) = text.trim().strip_prefix("wkey ") {
+        return wkey(rest);
+    }
+    if let Some(rest) = text.trim().strip_prefix("key ") {
+        return key(rest);
+    }
+    if let Some(rest) = text.trim().strip_prefix("findveh ") {
+        let w: Vec<&str> = rest.split_whitespace().collect();
+        let model = w.first().and_then(|x| u64::from_str_radix(x, 16).ok()).unwrap_or(0);
+        let radius = w.get(1).and_then(|x| x.parse().ok()).unwrap_or(150.0);
+        let flags = w.get(2).and_then(|x| x.parse().ok()).unwrap_or(70);
+        if model != 0 { super::kits::find_model(model, radius, flags); }
+        return;
+    }
+    if let Some(rest) = text.trim().strip_prefix("stress ") {
+        let mut w = rest.split_whitespace();
+        let ms = w.next().and_then(|x| x.parse().ok()).unwrap_or(400);
+        return super::kits::stress(ms, w.filter_map(|x| u32::from_str_radix(x, 16).ok()).collect());
+    }
     if let Some(rest) = text.trim().strip_prefix("drifttest") {
         let h: Vec<u64> = rest.split_whitespace().filter(|w| w.len() > 8).filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
         if let Some(k) = rest.split_whitespace().filter(|w| w.len() == 8).find_map(|w| u32::from_str_radix(w, 16).ok()) { super::kits::test_mod(k); }
@@ -1118,4 +1155,140 @@ fn tokens() {
     for n in &all { out.extend_from_slice(n); out.push(b'\n'); }
     let _ = std::fs::write(logs().join("manual6-tokens.txt"), out);
     tracing::info!(names = all.len(), seen = format!("{seen:x}"), "shop diag: names written");
+}
+
+// ---- Keys pressed for another mod's menu (it reads the keyboard itself, so the pad file does not reach it) ----
+
+static KEYS_HOOKED: AtomicU64 = AtomicU64::new(0);
+static KEY_STATE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static KEY_FRONT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static KEY_VK: AtomicU64 = AtomicU64::new(0);
+static KEY_UNTIL: AtomicU64 = AtomicU64::new(0);
+static KEY_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+static KEY_CALLS: AtomicU64 = AtomicU64::new(0);
+static KEY_HITS: AtomicU64 = AtomicU64::new(0);
+
+/// `skey <virtual key, hex>`: the key really pressed (system input), only while the game's window is in front.
+fn skey(rest: &str) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetForegroundWindow};
+    let vk = u16::from_str_radix(rest.trim(), 16).unwrap_or(0);
+    if KEY_WINDOW.load(Relaxed) == 0 {
+        // SAFETY: lists the top-level windows.
+        unsafe { EnumWindows(Some(each_window), 0) };
+    }
+    let window = KEY_WINDOW.load(Relaxed);
+    let send = move |up: bool| {
+        // SAFETY: plain calls; one keyboard event.
+        unsafe {
+            if GetForegroundWindow() as usize != window {
+                return false;
+            }
+            let extended = matches!(vk, 0x21..=0x28 | 0x2D | 0x2E);
+            let flags = if up { KEYEVENTF_KEYUP } else { 0 } | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 };
+            let event = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: MapVirtualKeyW(u32::from(vk), 0) as u16, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
+            SendInput(1, &event, std::mem::size_of::<INPUT>() as i32) == 1
+        }
+    };
+    let down = send(false);
+    if down {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            // The key always comes up again, in front or not.
+            // SAFETY: as above.
+            unsafe {
+                let event = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 } } };
+                SendInput(1, &event, std::mem::size_of::<INPUT>() as i32);
+            }
+        });
+    }
+    tracing::info!(vk = format_args!("{vk:x}"), down, "shop diag: skey: pressed (false = the game is not in front)");
+}
+
+/// `wkey <virtual key, hex>`: the key's down and up messages, posted to the game's window.
+fn wkey(rest: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, PostMessageW, WM_KEYDOWN, WM_KEYUP};
+    let vk = usize::from_str_radix(rest.trim(), 16).unwrap_or(0);
+    if KEY_WINDOW.load(Relaxed) == 0 {
+        // SAFETY: lists the top-level windows.
+        unsafe { EnumWindows(Some(each_window), 0) };
+    }
+    let window = KEY_WINDOW.load(Relaxed);
+    // SAFETY: our own process's window.
+    let a = unsafe { PostMessageW(window as _, WM_KEYDOWN, vk, 1) };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(70));
+        // SAFETY: our own process's window.
+        unsafe { PostMessageW(window as _, WM_KEYUP, vk, 0xC000_0001u32 as isize) };
+    });
+    tracing::info!(vk = format_args!("{vk:x}"), window = format_args!("{window:x}"), a, "shop diag: wkey: posted");
+}
+
+unsafe extern "system" fn key_state(vk: i32) -> i16 {
+    KEY_CALLS.fetch_add(1, Relaxed);
+    if vk as u64 == KEY_VK.load(Relaxed) { KEY_HITS.fetch_add(1, Relaxed); }
+    if vk as u64 == KEY_VK.load(Relaxed) && super::ms() < KEY_UNTIL.load(Relaxed) {
+        return 0x8001u16 as i16;
+    }
+    // SAFETY: user32's GetAsyncKeyState, kept when the import was redirected.
+    let original: unsafe extern "system" fn(i32) -> i16 = unsafe { std::mem::transmute(KEY_STATE.load(Relaxed)) };
+    unsafe { original(vk) }
+}
+
+unsafe extern "system" fn each_window(window: windows_sys::Win32::Foundation::HWND, _: isize) -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible};
+    let mut pid = 0;
+    // SAFETY: a window the system is listing.
+    unsafe {
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid == std::process::id() && IsWindowVisible(window) != 0 && KEY_WINDOW.load(Relaxed) == 0 {
+            KEY_WINDOW.store(window as usize, Relaxed);
+        }
+    }
+    1
+}
+
+unsafe extern "system" fn key_front() -> windows_sys::Win32::Foundation::HWND {
+    if super::ms() < KEY_UNTIL.load(Relaxed) + 2000 {
+        if KEY_WINDOW.load(Relaxed) == 0 {
+            // SAFETY: lists the top-level windows.
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::EnumWindows(Some(each_window), 0) };
+        }
+        let ours = KEY_WINDOW.load(Relaxed);
+        if ours != 0 {
+            return ours as _;
+        }
+    }
+    // SAFETY: user32's GetForegroundWindow, kept when the import was redirected.
+    let original: unsafe extern "system" fn() -> windows_sys::Win32::Foundation::HWND = unsafe { std::mem::transmute(KEY_FRONT.load(Relaxed)) };
+    unsafe { original() }
+}
+
+/// `key <virtual key, hex> [ms] [module file]`: that key reads as held, for the module's own keyboard reads.
+fn key(rest: &str) {
+    let mut w = rest.split_whitespace();
+    let vk = w.next().and_then(|v| u64::from_str_radix(v, 16).ok()).unwrap_or(0);
+    let for_ms: u64 = w.next().and_then(|v| v.parse().ok()).unwrap_or(120);
+    if KEYS_HOOKED.load(Relaxed) == 0 {
+        let file = w.next().unwrap_or("dxgi.dll");
+        let path = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(file)));
+        let wide: Vec<u16> = path.map(|p| p.to_string_lossy().encode_utf16().chain(Some(0)).collect()).unwrap_or_default();
+        // SAFETY: a NUL-terminated path.
+        let base = if wide.is_empty() { 0 } else { (unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(wide.as_ptr()) }) as usize };
+        if base == 0 {
+            tracing::info!(file, "shop diag: key: that module is not loaded");
+            return;
+        }
+        // SAFETY: the module's import table; ours have the imports' signatures.
+        let (a, b) = unsafe {
+            (crate::hook_import_in(base, "user32", b"GetAsyncKeyState", key_state as *const () as usize, &KEY_STATE),
+             crate::hook_import_in(base, "user32", b"GetForegroundWindow", key_front as *const () as usize, &KEY_FRONT))
+        };
+        KEYS_HOOKED.store(1, Relaxed);
+        tracing::info!(file, base = format_args!("{base:x}"), state = a != 0, front = b != 0, "shop diag: key: the module's keyboard reads come through here");
+    }
+    tracing::info!(calls = KEY_CALLS.load(Relaxed), hits = KEY_HITS.load(Relaxed), "shop diag: key: reads so far");
+    KEY_VK.store(vk, Relaxed);
+    KEY_UNTIL.store(super::ms() + for_ms.min(5000), Relaxed);
 }

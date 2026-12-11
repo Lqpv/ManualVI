@@ -187,7 +187,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.10.0";
+        public const string AppVersion = "1.10.1";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 

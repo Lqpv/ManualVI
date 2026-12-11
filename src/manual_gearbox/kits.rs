@@ -308,6 +308,9 @@ pub(crate) fn test_with(lo: u64, hi: u64) {
         }
         return;
     }
+    if !wanted(lo, hi) {
+        return;
+    }
     PENDING.store(0, Relaxed);
     drift_test(p & 2 != 0, p & 4 != 0, Some([lo, hi]));
 }
@@ -348,4 +351,76 @@ fn state(lo: u64, hi: u64) {
         setup = format_args!("{:08x}", peek::<u32>(record + 0x2e4).unwrap_or(0)), flags = format_args!("{:02x}", peek::<u8>(record + 0x4e9).unwrap_or(0)),
         count = peek::<u32>(record + 0x304).unwrap_or(0), fitted = %fitted, to_add = %waiting(0x288), to_remove = %waiting(0x290),
         "garage options: drift test: fitted parts");
+}
+
+/// Test only: parts fitted one after the other on the next vehicle a script asks about, each `STRESS_MS`
+/// after the last (the menu's quick browsing, without its preloading).
+#[cfg(feature = "shop-diag")]
+static STRESS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+#[cfg(feature = "shop-diag")]
+static STRESS_AT: AtomicUsize = AtomicUsize::new(0);
+#[cfg(feature = "shop-diag")]
+static STRESS_MS: AtomicUsize = AtomicUsize::new(400);
+#[cfg(feature = "shop-diag")]
+static STRESS_NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(feature = "shop-diag")]
+pub(crate) fn stress(ms: usize, keys: Vec<u32>) {
+    tracing::info!(parts = keys.len(), ms, "garage options: stress: asked");
+    STRESS_MS.store(ms.max(30), Relaxed);
+    STRESS_AT.store(0, Relaxed);
+    if let Ok(mut s) = STRESS.lock() {
+        *s = keys;
+    }
+}
+
+/// Test only: a script asked the place of this entity (the stress test's tick).
+#[cfg(feature = "shop-diag")]
+pub(crate) fn stress_with(lo: u64, hi: u64) {
+    let now = super::ms();
+    if lo == 0 || now < STRESS_NEXT.load(Relaxed) {
+        return;
+    }
+    let Ok(s) = STRESS.try_lock() else { return };
+    let at = STRESS_AT.load(Relaxed);
+    if at >= s.len() {
+        return;
+    }
+    if native(0x3C0_D8E0, &mut [lo, hi, 0, 0])[0] & 0xff == 0 || !wanted(lo, hi) {
+        return;
+    }
+    STRESS_NEXT.store(now + STRESS_MS.load(Relaxed) as u64, Relaxed);
+    STRESS_AT.store(at + 1, Relaxed);
+    let key = s[at];
+    native(0x4A7_E390, &mut [lo, hi, u64::from(key), 0]);
+    tracing::info!(n = at + 1, of = s.len(), key = format_args!("{key:08x}"), "garage options: stress: fitted");
+}
+
+/// Test only: the nearest vehicle of a model becomes the stress test's and the drift test's vehicle.
+#[cfg(feature = "shop-diag")]
+pub(crate) static FOUND: std::sync::Mutex<[u64; 2]> = std::sync::Mutex::new([0; 2]);
+
+#[cfg(feature = "shop-diag")]
+pub(crate) fn find_model(model: u64, radius: f32, flags: u64) {
+    let ped = native(0x450_4480, &mut [0; 2]);
+    let pos = native(0x3C0_9D00, &mut [ped[0], ped[1], 1, 0]);
+    let veh = native(0x4A8_24C0, &mut [pos[0], pos[1], u64::from(radius.to_bits()), model, flags, 0]);
+    let kit = if veh[0] != 0 { native(0x4A8_29C0, &mut [veh[0], veh[1], 0, 0])[0] as u32 } else { 0 };
+    let at = if veh[0] != 0 { native(0x3C0_9D00, &mut [veh[0], veh[1], 1, 0]) } else { [0; 4] };
+    tracing::info!(model = format_args!("{model:x}"), vehicle = format_args!("{:x},{:x}", veh[0], veh[1]), kit = format_args!("{kit:08x}"),
+        x = f32::from_bits(at[0] as u32), y = f32::from_bits((at[0] >> 32) as u32), px = f32::from_bits(pos[0] as u32), py = f32::from_bits((pos[0] >> 32) as u32),
+        "garage options: find: nearest of the model");
+    if let Ok(mut f) = FOUND.lock() {
+        *f = [veh[0], veh[1]];
+    }
+}
+
+/// Test only: the tests take only a vehicle with this kit (0 = any).
+#[cfg(feature = "shop-diag")]
+pub(crate) static WANT_KIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(feature = "shop-diag")]
+fn wanted(lo: u64, hi: u64) -> bool {
+    let want = WANT_KIT.load(Relaxed);
+    want == 0 || native(0x4A8_29C0, &mut [lo, hi, 0, 0])[0] as u32 == want
 }

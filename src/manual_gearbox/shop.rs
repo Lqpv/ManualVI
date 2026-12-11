@@ -462,6 +462,7 @@ unsafe extern "C" fn on_native(regs: *mut Regs) {
     view_post(handler, args, argc, ret, retc);
     scene_post(handler, ret, retc);
     car_stage_post(handler, ret, retc);
+    end_post(handler, ret, retc);
     wake_post();
     rig_post(handler, args, argc);
     // Any script asking an entity's place: kept per handle (the player's is the most asked).
@@ -828,6 +829,7 @@ unsafe extern "C" fn on_run(regs: *mut Regs, _rsi: u64) {
                 let old = OUR_TID.load(Relaxed) as u32;
                 if old != 0 { if let Ok(mut r) = RETIRED.lock() { if r.len() < 64 { r.push(old); } } }
                 OUR_TID.store(tid as u64, Relaxed);
+                IDLE_SINCE.store(0, Relaxed);
                 if tid != 0 { ARMED_AT.store(now.max(1), Relaxed); }
                 tracing::info!(tid, "garage menu: started, waiting for a zone event");
                 #[cfg(feature = "shop-diag")]
@@ -1365,6 +1367,44 @@ fn view_post(handler: u32, args: u64, argc: u32, ret: u64, retc: u32) {
 // reads as no.
 const IN_CAR: u32 = 0x4BF_62C0;
 const IN_CAR_AT: u64 = 0x6_C581;
+
+// ---- A copy whose run is over: ended ----
+//
+// worldshops asks each frame whether it was told to end (0x4460600 at its library's 0x1ffec) and, told so,
+// cleans up and ends. A copy of ours that is done (its visit over, cancelled, or the car not taken) used to
+// stay for good, with every older one: each still read the car's parts whenever the player's car changed,
+// and kept what it read; a few menus later the game ran out of room, or drew a part one of them had let go.
+// So a copy is told to end once its run is over (older ones at once).
+const EXIT_ASKED: u32 = 0x446_0600;
+/// How long our copy is idle before it is told to end (ms): its last steps of the visit first.
+const END_AFTER_MS: u64 = 1_000;
+static IDLE_SINCE: AtomicU64 = AtomicU64::new(0);
+static ENDED_TID: AtomicU64 = AtomicU64::new(0);
+
+fn end_post(handler: u32, ret: u64, retc: u32) {
+    if handler != EXIT_ASKED || ret == 0 || retc == 0 { return; }
+    let (hash, tid, _) = running();
+    if hash != WORLDSHOPS || tid == 0 { return; }
+    let end = if u64::from(tid) == OUR_TID.load(Relaxed) {
+        let idle = PHASE.load(Relaxed) == 0 && ARMED_AT.load(Relaxed) == 0 && HOLD.load(Relaxed) == 0
+            && MOVING.load(Relaxed) == 0 && LEAVING_AT.load(Relaxed) == 0;
+        if !idle {
+            IDLE_SINCE.store(0, Relaxed);
+            false
+        } else {
+            let now = super::ms().max(1);
+            let since = IDLE_SINCE.load(Relaxed);
+            if since == 0 { IDLE_SINCE.store(now, Relaxed); }
+            since != 0 && now.saturating_sub(since) >= END_AFTER_MS
+        }
+    } else {
+        RETIRED.lock().map(|r| r.contains(&tid)).unwrap_or(false)
+    };
+    if !end { return; }
+    // SAFETY: the call's result slot, just written.
+    unsafe { *(ret as *mut u64) = 1; }
+    if ENDED_TID.swap(u64::from(tid), Relaxed) != u64::from(tid) { tracing::info!(tid, "garage menu: the copy is told to end"); }
+}
 
 fn car_stage_post(handler: u32, ret: u64, retc: u32) {
     if handler != IN_CAR || ret == 0 || retc == 0 { return; }
