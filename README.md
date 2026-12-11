@@ -11,7 +11,7 @@
 
 ### برنامج ManualVI
 
-نزّل **`ManualVI.exe`** بس من صفحة الإصدارات (Releases) وشغّله. البرنامج فيه مميزات المود وأزراره، ومنه تثبّت المود
+نزّل **`ManualVI.exe`** بس من صفحة الإصدارات (Releases) وشغّله. البرنامج فيه كل مميزات المود وأزراره، ومنه تثبّت المود
 أو تحذفه وتفتح السجل. ينزّل المود بنفسه من GitHub، ويتأكد إنه نفس اللي في GitHub (SHA-256)، ويثبّته في `Larp\mods`.
 وكل ما تفتحه يتحقق إذا فيه نسخة جديدة من المود أو من البرنامج نفسه، وإذا فيه يسألك ويحدّث. سكّر اللعبة قبل التثبيت.
 
@@ -55,6 +55,12 @@
   الكراج. أول مرة لازم تدخل كراج تعديل بسيارتك وتطلع منه عشان المود يتعرف عليه، وبعدها الزر ينفتح. وأنت في مقعد
   السواق اضغط الزر وتطلع القائمة والكاميرا عند سيارتك خلال ثانيتين تقريباً، قريب من الكراج أو بعيد عنه. تضغط الزر مرة
   ثانية والقائمة مفتوحة يقفلها. وإذا الكراج ما يقبل السيارة الزر يكتب لك وما يعلّق. تشتغل على نسخة اللعبة 1.0.2.1 بس.
+- **كل خيارات الكراجات**: اللعبة تعرض لسيارتك خيارات نوع الكراج اللي أنت فيه بس (شارع، سباق، عضلات، لورايدر،
+  أوف رود وغيرها). مع المود أي كراج، ومعه القائمة اللي تفتحها من المنيو، يعرض لسيارتك خيارات كل الأنواع اللي
+  تركب عليها. تشتغل على نسخة اللعبة 1.0.2.1 بس.
+- **وزنية الدرفت لكل السيارات**: وزنية الدرفت (Drift Setup) في خانة Wheel Kit كانت تطلع لـ13 سيارة بس، وفي كراجات
+  الشارع بس. الحين تطلع لكل سيارة عندها وزنية الشارع (Street Racing Setup) في هالخانة، وفي أي كراج. السيارات
+  اللي ما فيها خانة Wheel Kit أصلاً، والدراجات، ما تتغير.
 - **الأداء** (من المنيو): لوحة جنب العداد فيها وقت 0-100 كم/س (أو 0-60 ميل/س) من الوقوف مع أفضل وقت، وأعلى
   سرعة، وقوة G الحين وأعلى قيمة. تشغّلها وتطفيها وتصفّر أرقامها من صفحة الأداء في المنيو.
 - **تبديل نوع الدفع** (من المنيو): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
@@ -83,7 +89,7 @@ like the menus. with extra driving fixes and a gear display.
 
 ## The ManualVI app
 
-Download just **`ManualVI.exe`** from the Releases page and run it. It shows the mod's features and controls,
+Download just **`ManualVI.exe`** from the Releases page and run it. It shows all the mod's features and its controls,
 installs or uninstalls the mod and opens its log. It downloads the mod from GitHub itself, checks it against the
 SHA-256 GitHub gives, and installs it into `Larp\mods`. Each time it opens it checks for a new version of the mod
 or of the app itself, asks, and updates. Close the game before installing.
@@ -130,6 +136,12 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
   In the driver's seat, press it: the menu opens with the camera at your car in about two seconds, near the garage
   or far from it. Pressing the row again while the menu is open closes it, and when the garage does not take the
   vehicle the row says so instead of hanging. Game build 1.0.2.1 only.
+- **Every garage's options**: the game lists for your car only the options of the style of the garage you are in
+  (street, race, muscle, lowrider, off-road and so on). With the mod any garage, and the menu opened from the
+  in-game menu, lists the options of every style that fits your car. Game build 1.0.2.1 only.
+- **Drift Setup on all cars**: the Drift Setup in the Wheel Kit slot used to be offered on 13 cars only, and only in
+  street garages. It is now offered on every car that has the Street Racing Setup in that slot, in any garage.
+  Cars with no Wheel Kit slot at all, and motorbikes, are unchanged.
 - **Performance** (in the menu): a panel by the gauge with the time from a standstill to 100 km/h (or 60 mph) and
   the best, the top speed, and the G force now and its peak. Turned on / off and reset on the menu's Performance page.
 - **Drive layout** (in the menu): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the

@@ -607,6 +607,8 @@ pub fn start() {
             // The garage menu's hooks (they learn from the first real visit).
             #[cfg(not(feature = "garage-test"))]
             manual_gearbox::shop::install();
+            // Every style's options in any garage, and the drift setup.
+            manual_gearbox::kits::install();
             let now = Instant::now();
             // SAFETY: plain queries.
             let front = unsafe {

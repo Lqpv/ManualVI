@@ -46,19 +46,37 @@ namespace ManualVI
         {
             { "ar", new[] {
                 new[] { "قير عادي بست سرعات", "ست سرعات مع كلتش، تشغله وتطفيه من اليد." },
-                new[] { "عداد القير", "القير والـ rpm ونوع الدفع تحت يمين الشاشة وأنت سايق." },
-                new[] { "منيو داخل اللعبة", "Home أو R1 + ← يفتحه: نوع الدفع، القير، وشكل العداد ومكانه." },
+                new[] { "عداد القير", "القير والسرعة الحقيقية والـ rpm والبنزين ونوع الدفع وأنت سايق." },
+                new[] { "تخصيص العداد", "5 أشكال و6 ألوان، وتغيّر حجمه ووضوحه ومكانه ووحدة السرعة." },
+                new[] { "منيو داخل اللعبة", "Home أو R1 + ← يفتحه: كل إعدادات المود، عربي أو إنجليزي." },
+                new[] { "التحكم بالجر (TC)", "يخفف البنزين إذا زحلقت العجلات: خفيف، متوسط، قوي." },
+                new[] { "لانش كنترول", "LT و RT وأنت واقف يثبّت اللفات، وفك LT تنطلق." },
+                new[] { "تبديل نوع الدفع", "رباعي أو خلفي أو أمامي للسيارة اللي أنت فيها." },
+                new[] { "لوحة الأداء", "وقت 0-100 وأعلى سرعة وقوة G جنب العداد." },
+                new[] { "قائمة الكراج بأي مكان", "تفتح قائمة تعديل السيارة وأنت في أي مكان، بدون ما تروح الكراج." },
+                new[] { "كل خيارات الكراجات", "أي كراج يعرض لسيارتك خيارات كل الأنواع، مو بس نوعه." },
+                new[] { "وزنية الدرفت لكل السيارات", "Drift Setup تطلع في Wheel Kit لكل سيارة فيها هالخانة، مو بس 13 سيارة." },
+                new[] { "بدون أشرطة سوداء", "تشيل الأشرطة السوداء اللي فوق وتحت الصورة، وترجعها." },
                 new[] { "بدون فرامل إجبارية", "إذا السيارة تنزلق لورا وأنت دايس بنزين ما تفرمل لحالها." },
                 new[] { "العزم بعد اللفة", "الكلتش يزحلق بدل ما ينقطع العزم، والمكينة ما تطيح للسلانسيه." },
-                new[] { "إكس بوكس وبلايستيشن", "يشتغل مع يد إكس بوكس و DualSense و DualShock 4، سلك أو بلوتوث." },
+                new[] { "إكس بوكس وبلايستيشن", "يد إكس بوكس و DualSense و DualShock 4، سلك أو بلوتوث." },
             } },
             { "en", new[] {
                 new[] { "Manual 6-speed", "Six gears with a clutch, switched on and off from the pad." },
-                new[] { "Gear display", "Gear, rpm and drive layout at the bottom right while driving." },
-                new[] { "In-game menu", "Home or R1 + ← opens it: drive layout, gearbox, and the gauge's look and place." },
+                new[] { "Gear gauge", "Gear, real speed, rpm, throttle and drive layout while you drive." },
+                new[] { "Gauge styles", "5 styles and 6 colours; size, opacity, place and speed unit." },
+                new[] { "In-game menu", "Home or R1 + ← opens it: every setting, in Arabic or English." },
+                new[] { "Traction control", "Eases the throttle when the driven wheels spin: low, medium, high." },
+                new[] { "Launch control", "LT and RT standing hold the revs; let LT go to launch." },
+                new[] { "Drive layout", "All-wheel, rear-wheel or front-wheel drive for the car you drive." },
+                new[] { "Performance panel", "0-100 time, top speed and G force by the gauge." },
+                new[] { "Garage menu anywhere", "Opens the game's tuning menu wherever you are, no drive to the garage." },
+                new[] { "Every garage's options", "Any garage lists the options of every style for your car." },
+                new[] { "Drift Setup on all cars", "In Wheel Kit for every car that has that slot, not just 13 cars." },
+                new[] { "No black bars", "Removes the black bars above and below the picture, or brings them back." },
                 new[] { "No forced brake", "Rolling backwards with the throttle held does not brake by itself." },
-                new[] { "Torque after a spin", "The clutch slips instead of the torque being cut; the engine does not fall to idle." },
-                new[] { "Xbox and PlayStation", "Works with Xbox pads, DualSense and DualShock 4, USB or Bluetooth." },
+                new[] { "Torque after a spin", "The clutch slips instead of the torque being cut." },
+                new[] { "Xbox and PlayStation", "Xbox pads, DualSense and DualShock 4, USB or Bluetooth." },
             } },
         };
 
@@ -169,7 +187,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.9.1";
+        public const string AppVersion = "1.10.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -580,17 +598,18 @@ namespace ManualVI
         {
             Txt(g, T("Tab1"), F(30, true), Color.White, M(48, 84, 600, 46));
             var list = Strings.Features[lang];
+            // Three columns of cards: fifteen fit between the title and the footer.
             for (int i = 0; i < list.Length; i++)
             {
-                float x = 48 + (i % 2) * 444, y = 146 + (i / 2) * 104;
-                var r = M(x, y, 420, 92);
+                float x = 48 + (i % 3) * 292, y = 138 + (i / 3) * 84;
+                var r = M(x, y, 280, 76);
                 Fill(g, r, 12, A(190, 16, 15, 24));
                 Border(g, r, 12, A(28, 255, 255, 255));
-                using (var p = Round(M(x + 12, y + 18, 4, 56), 2))
-                using (var b = new LinearGradientBrush(M(x + 12, y + 18, 4, 56), Color.FromArgb(160, 120, 255), Color.FromArgb(255, 150, 90), 90f))
+                using (var p = Round(M(x + 11, y + 14, 4, 48), 2))
+                using (var b = new LinearGradientBrush(M(x + 11, y + 14, 4, 48), Color.FromArgb(160, 120, 255), Color.FromArgb(255, 150, 90), 90f))
                     g.FillPath(b, p);
-                Txt(g, list[i][0], F(17, true), Color.White, M(x + 30, y + 12, 376, 28));
-                Txt(g, list[i][1], F(14, false), A(185, 255, 255, 255), M(x + 30, y + 42, 376, 46), 0, true);
+                Txt(g, list[i][0], F(15, true), Color.White, M(x + 26, y + 8, 244, 24));
+                Txt(g, list[i][1], F(12.5f, false), A(185, 255, 255, 255), M(x + 26, y + 33, 244, 38), 0, true);
             }
         }
 

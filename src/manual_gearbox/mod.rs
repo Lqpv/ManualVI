@@ -58,6 +58,7 @@ pub(crate) mod tc;
 pub(crate) mod letterbox;
 pub(crate) mod launch;
 pub(crate) mod shop;
+pub(crate) mod kits;
 #[cfg(feature = "shop-diag")]
 pub(crate) mod shop_diag;
 #[cfg(feature = "garage-test")]

@@ -109,6 +109,9 @@ fn trace_out(target: u64, old: u8, value: u8) {
 
 /// After any native call: the main script's go to the ring.
 pub(crate) fn native(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
+    if handler == 0x3C0_9D00 && args != 0 {
+        if let (Some(a0), Some(a1)) = (peek::<u64>(args), peek::<u64>(args + 8)) { super::kits::test_with(a0, a1); }
+    }
     let (hash, tid, obj) = running();
     if hash == WORLDSHOPS {
         if tid != 0 && tid as u64 == OUR_TID.load(Relaxed) && super::ms() < CALLS_UNTIL.load(Relaxed) { trace(obj, handler, args, ret, argc, retc); }
@@ -121,6 +124,7 @@ pub(crate) fn native(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
                 if SEAT_LINES.fetch_add(1, Relaxed) < 5 { tracing::info!(at = format_args!("{at:x}"), "shop diag: worldshops told the player is in a car"); }
             }
         }
+        if tid != 0 && tid as u64 == OUR_TID.load(Relaxed) && CALLLOG.load(Relaxed) != 0 { calllog(obj, handler, args, ret, argc, retc); }
         // Our copy's event pump: who calls it (the frames back from the call).
         if handler == 0x29C_C170 && tid != 0 && tid as u64 == OUR_TID.load(Relaxed) && PUMP_LINES.fetch_add(1, Relaxed) < 6 {
             let top = peek::<u64>(obj + 0x48).unwrap_or(0);
@@ -352,6 +356,9 @@ pub(crate) fn started() {
 
 /// Our copy given the garage: how far the car is.
 pub(crate) fn given(spot: [f32; 3]) {
+    let _ = std::fs::remove_file(logs().join("manual6-shopcalls.txt"));
+    if let Ok(mut c) = CALLSEEN.lock() { c.0.clear(); c.1.clear(); c.2.clear(); c.2.push_str(&format!("== given at {}\n", super::ms())); }
+    CALLLOG.store(1, Relaxed);
     SHOP_LOG_UNTIL.store(super::ms() + 30_000, Relaxed);
     STAGE_LINES.store(0, Relaxed);
     PUMP_LINES.store(0, Relaxed);
@@ -428,6 +435,7 @@ const KEEP_HEAD: [u8; 8] = [0x56, 0x53, 0x48, 0x83, 0xec, 0x58, 0xc5, 0xf8];
 /// On the main script's turn: `logs\manual6-pin.txt` ("<guid as 32 hex digits, as in memory> <1 keep | 0 let go>")
 /// asks the game to keep that location (taken once, the file removed).
 pub(crate) fn main_turn() {
+    calllog_flush();
     let now = super::ms();
     if now.saturating_sub(PIN_LOOKED.load(Relaxed)) < 1000 { return; }
     PIN_LOOKED.store(now, Relaxed);
@@ -446,6 +454,34 @@ pub(crate) fn main_turn() {
     if text.trim() == "open" { tracing::info!(status = super::shop::status(), "shop diag: open asked by file"); return super::shop::open(); }
     if let Some(rest) = text.trim().strip_prefix("hide ") { return hide(rest); }
     if text.trim() == "show" { return show(); }
+    if text.trim() == "dump" { return dump_mods(); }
+    if let Some(rest) = text.trim().strip_prefix("drifttest") {
+        let h: Vec<u64> = rest.split_whitespace().filter(|w| w.len() > 8).filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
+        if let Some(k) = rest.split_whitespace().filter(|w| w.len() == 8).find_map(|w| u32::from_str_radix(w, 16).ok()) { super::kits::test_mod(k); }
+        if h.len() == 2 { return super::kits::drift_test(rest.contains("seat"), !rest.contains("look"), Some([h[0], h[1]])); }
+        return super::kits::drift_test_soon(rest.contains("seat"), !rest.contains("look"));
+    }
+    if let Some(rest) = text.trim().strip_prefix("kit ") {
+        if let Ok(k) = u32::from_str_radix(rest.trim(), 16) { super::kits::test(k); }
+        return;
+    }
+    if text.trim() == "tokens" { std::thread::spawn(tokens); return; }
+    if let Some(rest) = text.trim().strip_prefix("scan ") {
+        let pat: Vec<u8> = rest.split_whitespace().filter_map(|w| u8::from_str_radix(w, 16).ok()).collect();
+        if pat.len() >= 3 { std::thread::spawn(move || scan_mem(&pat)); }
+        return;
+    }
+    if let Some(rest) = text.trim().strip_prefix("mem ") {
+        let v: Vec<u64> = rest.split_whitespace().filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
+        if v.len() == 2 { mem_out(v[0], v[1]); }
+        return;
+    }
+    if let Some(rest) = text.trim().strip_prefix("mark") {
+        if let Ok(mut c) = CALLSEEN.lock() { c.0.clear(); c.1.clear(); c.2.push_str(&format!("== mark {} at {}\n", rest.trim(), super::ms())); }
+        CALLLOG.store(1, Relaxed);
+        tracing::info!(text = rest.trim(), "shop diag: mark");
+        return;
+    }
     if text.trim() == "cancel" { tracing::info!(status = super::shop::status(), "shop diag: cancel asked by file"); return super::shop::cancel(); }
     if text.trim_start().starts_with("call") { return call_native(&text); }
     if text.trim_start().starts_with("post") { return post_created(&text); }
@@ -809,4 +845,277 @@ fn machine_callers() -> String {
         if out.len() >= 60 { break; }
     }
     out.join(" ")
+}
+
+// ---- Our copy's calls, each different one once (after it is given its garage) ----
+
+static CALLLOG: AtomicU64 = AtomicU64::new(0);
+/// The calls seen (a hash each), how many lines a call site has had, and the text not yet written.
+static CALLSEEN: Mutex<(std::collections::BTreeSet<u64>, std::collections::BTreeMap<(u32, u64), u32>, String)> =
+    Mutex::new((std::collections::BTreeSet::new(), std::collections::BTreeMap::new(), String::new()));
+
+fn calllog_flush() {
+    use std::io::Write as _;
+    let text = match CALLSEEN.lock() { Ok(mut c) if !c.2.is_empty() => std::mem::take(&mut c.2), _ => return };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(logs().join("manual6-shopcalls.txt")) {
+        let _ = f.write_all(text.as_bytes());
+    }
+}
+
+fn calllog(obj: u64, handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
+    let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+    if frame == 0 { return; }
+    let code = peek::<u64>(frame + 8).unwrap_or(0);
+    let at = peek::<u64>(frame).unwrap_or(0).wrapping_sub(code);
+    let a: [u64; 6] = core::array::from_fn(|i| if args != 0 && (i as u32) < argc { peek::<u64>(args + 8 * i as u64).unwrap_or(0) } else { 0 });
+    let r: [u64; 2] = core::array::from_fn(|i| if ret != 0 && (i as u32) < retc { peek::<u64>(ret + 8 * i as u64).unwrap_or(0) } else { 0 });
+    // Addresses of the script's own rooms change from call to call: they do not make a call a new one.
+    let plain = |v: u64| if v > 0x1_0000_0000 && v < 0x7fff_ffff_ffff && v & 7 == 0 && peek::<u64>(v).is_some() { 1 } else { v };
+    let mut key = 0xcbf2_9ce4_8422_2325u64;
+    for v in [u64::from(handler), at, code >> 20, plain(a[0]), plain(a[1]), plain(a[2]), plain(a[3]), plain(r[0])] {
+        key = (key ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(17);
+    }
+    let Ok(mut c) = CALLSEEN.lock() else { return };
+    if c.0.len() > 400_000 || !c.0.insert(key) { return; }
+    let n = c.1.entry((handler, at)).or_insert(0);
+    *n += 1;
+    if *n > 400 { return; }
+    let mut line = format!("{} {handler:x}@{:x}:{at:x}/{argc}", super::ms(), code >> 20);
+    for v in a.iter().take(argc.min(6) as usize) { let _ = write!(line, " {}", shown(*v)); }
+    let _ = write!(line, " = {}", shown(r[0]));
+    if retc > 1 { let _ = write!(line, ",{}", shown(r[1])); }
+    // What the rooms hold (after the call): the first words of each one given.
+    for (i, v) in a.iter().enumerate().take(argc.min(6) as usize) {
+        if plain(*v) == 1 {
+            let n = if (0x3E8_0000..0x3E9_0000).contains(&handler) { 8 } else { 3 };
+            let w: Vec<String> = (0..n).map(|k| peek::<u64>(*v + 8 * k).map_or("??".into(), |x| format!("{x:x}"))).collect();
+            let _ = write!(line, " | a{i}:[{}]", w.join(" "));
+        }
+    }
+    line.push('\n');
+    c.2.push_str(&line);
+    if c.2.len() > 0x4_0000 {
+        let text = std::mem::take(&mut c.2);
+        drop(c);
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(logs().join("manual6-shopcalls.txt")) {
+            let _ = f.write_all(text.as_bytes());
+        }
+    }
+}
+
+// ---- The game's tuning data, written out: what each garage sells and each vehicle's tree of parts ----
+
+const SHOP_DATA: u64 = 0xABB_75A0;
+const VEHICLE_MODS: u64 = 0xA92_2BD8;
+
+fn hexwords32(at: u64, n: u64) -> String {
+    (0..n).map(|i| peek::<u32>(at + 4 * i).map_or("??".into(), |v| format!("{v:x}"))).collect::<Vec<_>>().join(" ")
+}
+
+fn dump_mods() {
+    let b = super::base();
+    let mut out = String::new();
+    let data = peek::<u64>(b + SHOP_DATA).unwrap_or(0);
+    let _ = writeln!(out, "== shop data at {data:x}");
+    if data != 0 {
+        let _ = writeln!(out, "head: {}", words(data, 0, 0x1c));
+        // The shops: 0x68 bytes each.
+        let (at, n) = (peek::<u64>(data + 0x58).unwrap_or(0), u64::from(peek::<u16>(data + 0x60).unwrap_or(0)));
+        let _ = writeln!(out, "== shops n={n}");
+        for i in 0..n.min(600) {
+            let e = at + i * 0x68;
+            let _ = write!(out, "shop {}", hexwords32(e, 0x1a));
+            let (pairs, count) = (peek::<u64>(e + 0x10).unwrap_or(0), u64::from(peek::<u16>(e + 0x18).unwrap_or(0)));
+            if pairs != 0 && count < 200 { let _ = write!(out, " | pairs: {}", hexwords32(pairs, count * 2)); }
+            out.push('\n');
+        }
+        // The ways into the tree: 0x20 bytes each.
+        let (at, n) = (peek::<u64>(data + 0x98).unwrap_or(0), u64::from(peek::<u16>(data + 0xa0).unwrap_or(0)));
+        let _ = writeln!(out, "== ways n={n}");
+        for i in 0..n.min(2000) {
+            let e = at + i * 0x20;
+            let (pairs, count) = (peek::<u64>(e + 0x10).unwrap_or(0), u64::from(peek::<u16>(e + 0x18).unwrap_or(0)));
+            let _ = writeln!(out, "way {} | {}", hexwords32(e, 8), if pairs != 0 && count < 64 { hexwords32(pairs, count * 2) } else { String::new() });
+        }
+        // What each shop sells: 0x20 bytes each.
+        let (at, n) = (peek::<u64>(data + 0xb0).unwrap_or(0), u64::from(peek::<u16>(data + 0xb8).unwrap_or(0)));
+        let _ = writeln!(out, "== sells n={n}");
+        for i in 0..n.min(600) {
+            let e = at + i * 0x20;
+            let (list, count) = (peek::<u64>(e + 0x10).unwrap_or(0), u64::from(peek::<u16>(e + 0x18).unwrap_or(0)));
+            let _ = writeln!(out, "sells {} | {}", hexwords32(e, 8), if list != 0 && count < 400 { hexwords32(list, count) } else { String::new() });
+        }
+    }
+    // The vehicles that have a tree.
+    let map = peek::<u64>(b + VEHICLE_MODS).unwrap_or(0);
+    let (groups, table) = (u64::from(peek::<u32>(map + 0x77c8).unwrap_or(0)), peek::<u64>(map + 0x77d0).unwrap_or(0));
+    let _ = writeln!(out, "== vehicles map={map:x} groups={groups}");
+    let mut seen_stores: Vec<u64> = Vec::new();
+    for g in 0..groups.min(0x4000) {
+        let ga = table + g * 0x110;
+        for i in 0..16u64 {
+            let Some(c) = peek::<u8>(ga + i) else { continue };
+            if c & 0x80 != 0 { continue; }
+            let handle = peek::<u32>(ga + 0x10 + i * 16).unwrap_or(0);
+            let obj = peek::<u64>(ga + 0x18 + i * 16).unwrap_or(0);
+            if obj == 0 { continue; }
+            let store = peek::<u64>(obj + 0x10).unwrap_or(0);
+            let _ = writeln!(out, "vehicle handle={handle:x} obj={obj:x} store={store:x}");
+            let _ = writeln!(out, "  obj: {}", words(obj, 0, 0x30));
+            let _ = writeln!(out, "  store: {}", words(store, 0, 0x14));
+            if store == 0 || seen_stores.contains(&store) { continue; }
+            seen_stores.push(store);
+            let (sg, st) = (u64::from(peek::<u32>(store + 0x60).unwrap_or(0)), peek::<u64>(store + 0x68).unwrap_or(0));
+            let mut count = 0u32;
+            for g2 in 0..sg.min(0x400) {
+                let na = st + g2 * 400;
+                for k in 0..16u64 {
+                    let Some(c) = peek::<u8>(na + k) else { continue };
+                    if c & 0x80 != 0 { continue; }
+                    let node = peek::<u64>(na + 0x20 + k * 0x18).unwrap_or(0);
+                    if node == 0 { continue; }
+                    count += 1;
+                    let rd = |o: u64| peek::<u64>(node + o).unwrap_or(0);
+                    let def = rd(0x38);
+                    let parent = rd(0x30);
+                    let _ = writeln!(out, "  node {:016x}{:016x} parent={:016x}{:016x} kind={:x} b={:x} kids={} v18={:x} def={} defhash={:x} | {}",
+                        rd(0x28), rd(0x20),
+                        peek::<u64>(parent + 0x28).unwrap_or(0), peek::<u64>(parent + 0x20).unwrap_or(0),
+                        peek::<u32>(node + 0x40).unwrap_or(0), peek::<u8>(node + 0x44).unwrap_or(0),
+                        peek::<u16>(node + 0x10).unwrap_or(0), rd(0x18), shown(def),
+                        peek::<u32>(def + 8).unwrap_or(0),
+                        if def != 0 { words(def, 0, 10) } else { String::new() });
+                }
+            }
+            let _ = writeln!(out, "  nodes={count}");
+        }
+    }
+    let _ = std::fs::write(logs().join("manual6-modtree.txt"), out);
+    tracing::info!("shop diag: tuning data written");
+}
+
+/// A stretch of the game's memory written to a file (pages that cannot be read are left as zeros).
+fn mem_out(start: u64, len: u64) {
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let len = len.min(0x4000_0000);
+    let mut out = vec![0u8; len as usize];
+    let mut read = 0u64;
+    let mut at = 0u64;
+    while at < len {
+        let n = (0x1000 - ((start + at) & 0xfff)).min(len - at);
+        let mut got = 0usize;
+        // SAFETY: into our own buffer, at most what is left of it.
+        let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), (start + at) as *const _, out[at as usize..].as_mut_ptr().cast(), n as usize, &mut got) };
+        if ok != 0 { read += got as u64; }
+        at += n;
+    }
+    let _ = std::fs::write(logs().join(format!("manual6-mem-{start:x}.bin")), out);
+    tracing::info!(start = format!("{start:x}"), len = format!("{len:x}"), read = format!("{read:x}"), "shop diag: memory written");
+}
+
+/// Every place in the process's readable memory that holds `pat`, with what is around it, written to a file.
+fn scan_mem(pat: &[u8]) {
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    const CHUNK: usize = 0x80_0000;
+    let mut out = String::new();
+    let mut buf = vec![0u8; CHUNK + 0x100];
+    let own = buf.as_ptr() as u64;
+    let (mut at, mut hits, mut seen) = (0x1_0000u64, 0u32, 0u64);
+    while at >> 47 == 0 && hits < 4000 {
+        // SAFETY: a zeroed information block the call fills.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: asks about an address; the block is ours.
+        if unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 { break; }
+        let (base, size) = (info.BaseAddress as u64, info.RegionSize as u64);
+        let readable = info.State == MEM_COMMIT && info.Protect & (PAGE_GUARD | PAGE_NOACCESS) == 0 && info.Protect != 0;
+        if readable && !(own >= base && own < base + size) {
+            let mut off = 0u64;
+            while off < size && hits < 4000 {
+                let n = ((size - off) as usize).min(CHUNK + pat.len());
+                let mut got = 0usize;
+                // SAFETY: into our own buffer, at most its size.
+                let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), (base + off) as *const _, buf.as_mut_ptr().cast(), n, &mut got) };
+                if ok != 0 && got >= pat.len() {
+                    seen += got as u64;
+                    let hay = &buf[..got];
+                    let mut i = 0usize;
+                    while let Some(k) = hay[i..].iter().position(|b| *b == pat[0]) {
+                        let j = i + k;
+                        if j + pat.len() > hay.len() { break; }
+                        if hay[j..j + pat.len()] == *pat && (j < CHUNK) {
+                            hits += 1;
+                            let (a, b) = (j.saturating_sub(64), (j + 160).min(hay.len()));
+                            let hexs: String = hay[a..b].iter().map(|c| format!("{c:02x}")).collect();
+                            let _ = writeln!(out, "hit {:x} region={base:x}+{size:x} type={:x} ctx@{:x} {hexs}", base + off + j as u64, info.Type, base + off + a as u64);
+                            if hits >= 4000 { break; }
+                        }
+                        i = j + 1;
+                    }
+                }
+                off += CHUNK as u64;
+            }
+        }
+        at = base + size.max(0x1000);
+    }
+    let _ = writeln!(out, "done hits={hits} seen={seen:x}");
+    let _ = std::fs::write(logs().join("manual6-scan.txt"), out);
+    tracing::info!(hits, seen = format!("{seen:x}"), "shop diag: scan done");
+}
+
+/// Every upper-case name with an underscore (6 to 80 letters) found in the process's readable memory, each once.
+fn tokens() {
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    const CHUNK: usize = 0x80_0000;
+    let mut names: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
+    let mut buf = vec![0u8; CHUNK + 0x100];
+    let own = buf.as_ptr() as u64;
+    let (mut at, mut seen) = (0x1_0000u64, 0u64);
+    let part = |c: u8| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_';
+    while at >> 47 == 0 && names.len() < 6_000_000 {
+        // SAFETY: a zeroed information block the call fills.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: asks about an address; the block is ours.
+        if unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 { break; }
+        let (base, size) = (info.BaseAddress as u64, info.RegionSize as u64);
+        let readable = info.State == MEM_COMMIT && info.Protect & (PAGE_GUARD | PAGE_NOACCESS) == 0 && info.Protect != 0;
+        if readable && !(own >= base && own < base + size) {
+            let mut off = 0u64;
+            while off < size {
+                let n = ((size - off) as usize).min(CHUNK + 0x80);
+                let mut got = 0usize;
+                // SAFETY: into our own buffer, at most its size.
+                let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), (base + off) as *const _, buf.as_mut_ptr().cast(), n, &mut got) };
+                if ok != 0 {
+                    seen += got as u64;
+                    let hay = &buf[..got];
+                    let mut i = 0usize;
+                    while i < hay.len() {
+                        if !part(hay[i]) { i += 1; continue; }
+                        let start = i;
+                        let mut under = false;
+                        while i < hay.len() && part(hay[i]) { under |= hay[i] == b'_'; i += 1; }
+                        let len = i - start;
+                        if under && (6..=80).contains(&len) && hay[start].is_ascii_uppercase() && start < CHUNK
+                            && (i >= hay.len() || !hay[i].is_ascii_lowercase()) && (start == 0 || !hay[start - 1].is_ascii_lowercase()) {
+                            names.insert(hay[start..i].to_vec());
+                        }
+                    }
+                }
+                off += CHUNK as u64;
+            }
+        }
+        at = base + size.max(0x1000);
+    }
+    let mut all: Vec<Vec<u8>> = names.into_iter().collect();
+    all.sort();
+    let mut out = Vec::new();
+    for n in &all { out.extend_from_slice(n); out.push(b'\n'); }
+    let _ = std::fs::write(logs().join("manual6-tokens.txt"), out);
+    tracing::info!(names = all.len(), seen = format!("{seen:x}"), "shop diag: names written");
 }
