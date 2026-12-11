@@ -1,0 +1,1222 @@
+//! The game's own garage tuning menu (the worldshops script, 0x9866af61), opened where the car stands.
+//!
+//! Experimental. How it goes:
+//! - A real garage visit teaches it: worldshops' start arguments (kept alive in a block of our own), the
+//!   garage's zone (the "entered" zone event its menu state machine starts with) and its car spot (the
+//!   first 0x3c11470 place). Until then the menu row is locked.
+//! - Asked from the menu, the main script (0x5b5eeffe) requests worldshops and, once loaded, a copy of it is
+//!   started with the kept arguments; that copy's next zone event reads as "entered the garage's zone".
+//! - While the garage runs, its "left the zone" reads as "entered" (until its menu is left), the game's own
+//!   give-up check (0x4c17ea0 at module offset 0x686951) answers 0, and every place near the garage's spot
+//!   in its native calls is moved by (car - spot), so the scene happens where the car stands.
+//!
+//! Without a visit this game, the garage is made far away (see "Far away" below), for the garage known.
+//!
+//! Known: the overview camera still shows the real garage; the copy waits for the next zone event (driving a
+//! little).
+use super::{base, peek};
+use super::hook::Regs;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
+
+/// Where the game's code finds its TLS array: larp rewrites the game's `gs:[0x58]` reads into calls to a
+/// stub returning `gs:[0x58] + N`, N being the slot the game's image got this run (it changes with what
+/// else is loaded, so it is read from the stub: see [`tls_offset`]); block 0's `+0x1478` is the running
+/// script object (0 when none).
+const CONTEXT: u64 = 0x1478;
+/// One of those rewritten reads (in the runner, past its hooked entry).
+const TLS_SITE: u64 = 0x3DE_25C7;
+/// The read as the game's file has it (`mov rax, gs:[0x58]`), and the stub's start.
+const TLS_READ: [u8; 9] = [0x65, 0x48, 0x8b, 0x04, 0x25, 0x58, 0, 0, 0];
+/// [`LARP_TLS`] before it is read, and when it could not be.
+const TLS_UNREAD: u64 = u64::MAX;
+const TLS_UNKNOWN: u64 = u64::MAX - 1;
+/// How many times the read is tried (larp may rewrite the code after we start).
+const TLS_TRIES: u64 = 2000;
+static LARP_TLS: AtomicU64 = AtomicU64::new(TLS_UNREAD);
+static TLS_TRIED: AtomicU64 = AtomicU64::new(0);
+
+/// The game's TLS array's offset from `gs:[0x58]` this run, once known.
+pub(crate) fn tls_offset() -> Option<u64> {
+    match LARP_TLS.load(Relaxed) {
+        TLS_UNKNOWN => return None,
+        TLS_UNREAD => {}
+        v => return Some(v),
+    }
+    let b = base();
+    if b == 0 { return None; }
+    match read_tls_offset(b) {
+        Some(v) => {
+            if LARP_TLS.swap(v, Relaxed) == TLS_UNREAD {
+                tracing::info!(offset = format_args!("{v:#x}"), "garage menu: the game's thread slot");
+            }
+            Some(v)
+        }
+        None => {
+            if TLS_TRIED.fetch_add(1, Relaxed) == TLS_TRIES {
+                LARP_TLS.store(TLS_UNKNOWN, Relaxed);
+                let site: [u8; 9] = peek(b + TLS_SITE).unwrap_or_default();
+                tracing::warn!(site = format_args!("{site:02x?}"), "garage menu: off: the game's thread slot is not where expected");
+            }
+            None
+        }
+    }
+}
+
+/// The offset in larp's stub: the site is `call stub`, the stub `mov rax, gs:[0x58]; lea rax, [rax + N]; ret`
+/// (N in 4 bytes or 1); a site left as the file has it means no offset.
+fn read_tls_offset(b: u64) -> Option<u64> {
+    let site = b + TLS_SITE;
+    let at: [u8; 9] = peek(site)?;
+    if at == TLS_READ { return Some(0); }
+    if at[0] != 0xE8 { return None; }
+    let rel = i32::from_le_bytes([at[1], at[2], at[3], at[4]]);
+    let stub = (site + 5).wrapping_add(rel as i64 as u64);
+    let code: [u8; 17] = peek(stub)?;
+    if code[..9] != TLS_READ { return None; }
+    let n = match code[9..] {
+        [0x48, 0x8d, 0x80, a, b, c, d, 0xc3] => u32::from_le_bytes([a, b, c, d]) as u64,
+        [0x48, 0x8d, 0x40, a, 0xc3, ..] | [0x48, 0x83, 0xc0, a, 0xc3, ..] if a < 0x80 => a as u64,
+        [0x48, 0x05, a, b, c, d, 0xc3, ..] => u32::from_le_bytes([a, b, c, d]) as u64,
+        [0xc3, ..] => 0,
+        _ => return None,
+    };
+    (n & 7 == 0 && n < 0x1_0000).then_some(n)
+}
+
+pub(crate) const WORLDSHOPS: u32 = 0x9866_AF61;
+/// The main script: the request is made as it (it lives as long as the session).
+pub(crate) const MAIN: u32 = 0x5B5E_EFFE;
+
+/// The script runner's entry (push r15; push r14; push r13): `rcx` the running object.
+const RUNNER: u64 = 0x3DE_2550;
+const RUNNER_HEAD: [u8; 6] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55];
+/// "request script", "script no longer needed" (native handlers) and the start-script function.
+const REQUEST: u64 = 0x446_1230;
+const REQUEST_HEAD: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78, 0x36, 0x48];
+const RELEASE: u64 = 0x446_9BB0;
+const RELEASE_HEAD: [u8; 16] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78, 0x27, 0x48];
+const START: u64 = 0x29D_E990;
+const START_HEAD: [u8; 16] = [0x56, 0x48, 0x83, 0xec, 0x20, 0x4c, 0x8b, 0x05, 0xbc, 0x92, 0x3f, 0x07, 0x48, 0x89, 0xd6, 0x89];
+/// The interpreter's native-call step: just before `call r15` (lea rcx, [rsp+0xa8]) and just after it
+/// (mov rax, [rsp+0x90]). The code's stack: +0x30 handler RVA, +0xa8 arguments, +0xb0 results,
+/// +0xb8 argument count, +0xbc result count.
+const NATIVE_PRE: u64 = 0x3DE_7503;
+const NATIVE_PRE_HEAD: [u8; 8] = [0x48, 0x8d, 0x8c, 0x24, 0xa8, 0x00, 0x00, 0x00];
+const NATIVE_POST: u64 = 0x3DE_752A;
+const NATIVE_POST_HEAD: [u8; 8] = [0x48, 0x8b, 0x84, 0x24, 0x90, 0x00, 0x00, 0x00];
+/// The byte field store (opcode 99): mov rax, [r13]; movzx edx, byte [rsp+0x30].
+const STORE_BYTE: u64 = 0x3DE_72CB;
+const STORE_BYTE_HEAD: [u8; 9] = [0x49, 0x8b, 0x45, 0x00, 0x0f, 0xb6, 0x54, 0x24, 0x30];
+/// A script thread's init (push rsi; push rdi; push rbp; push rbx; sub rsp, 0x28): `rdx` hash, `r8` arguments.
+const INIT: u64 = 0x1C1_8340;
+const INIT_HEAD: [u8; 8] = [0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28];
+/// The game's allocator, and its registration of a block of references the managed heap must keep.
+const ALLOC: u64 = 0x4F9_7130;
+const ALLOC_HEAD: [u8; 5] = [0xba, 0x10, 0x00, 0x00, 0x00];
+const ROOT: u64 = 0x7_09B0;
+const ROOT_HEAD: [u8; 4] = [0x48, 0x83, 0xec, 0x38];
+/// The script store: hash buckets, bucket count, entries {hash, index, next}; the store (+0x38 slots,
+/// +0x40 slot size, +0x60 in-use bitmap; a slot's first qword is the program, 0 when not in memory).
+const STORE_BUCKETS: u64 = 0x9DD_7C58;
+const STORE_BUCKET_COUNT: u64 = 0x9DD_7C60;
+const STORE_ENTRIES: u64 = 0x9DD_7C48;
+const STORE: u64 = 0x9DD_7BC8;
+
+/// Natives: an entity's place (handle, 0 -> x, y | z), the event data read (group, type, buffer, size),
+/// the garage's spot, the give-up check.
+const PLACE_OF: u32 = 0x3C0_9D00;
+const EVENT_DATA: u32 = 0x29C_C370;
+const SPOT_CALL: u32 = 0x3C1_1470;
+const GIVE_UP: u32 = 0x4C1_7EA0;
+const GIVE_UP_AT: u64 = 0x68_6951;
+/// The zone event's type (group 0; data {zone, second, flag in its low byte}).
+const ZONE_EVENT: u64 = 0xE175_C7F3;
+/// worldshops' state setter (module offset of the frame writing a state machine's state byte, +0x28).
+const STATE_SETTER: u64 = 0x9_3072;
+
+/// How long a request may wait for the program, and an armed copy for its zone event (ms).
+const LOAD_WAIT_MS: u64 = 10_000;
+const ARMED_WAIT_MS: u64 = 120_000;
+
+/// 0 not tried, 1 hooked, 2 left alone (the game's code is not as expected).
+static HOOKED: AtomicU8 = AtomicU8::new(0);
+
+// What a real visit taught.
+static KEPT_W0: AtomicU64 = AtomicU64::new(0);
+static KEPT_W1: AtomicU64 = AtomicU64::new(0);
+/// Our registered block holding worldshops' argument reference (0 until a real visit).
+static KEPT: AtomicU64 = AtomicU64::new(0);
+/// The main script's own request: its 3rd argument and the module it was made from.
+static SEEN_ARG2: AtomicU64 = AtomicU64::new(0);
+static SEEN_MODULE: AtomicU64 = AtomicU64::new(0);
+/// The garage's zone (zone | second << 32), the last zone a real copy was told it entered, and the spot.
+static ZONE: AtomicU64 = AtomicU64::new(0);
+static LAST_ENTERED: AtomicU64 = AtomicU64::new(0);
+/// The worldshops thread that last read it.
+static LAST_ENTERED_TID: AtomicU64 = AtomicU64::new(0);
+/// Our earlier copies (thread ids).
+static RETIRED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static SPOT_AT: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static SPOT_LEARNT: AtomicU8 = AtomicU8::new(0);
+/// 1 until a visit's zone is taken; 1 again when that visit ends (9 -> 0).
+static ZONE_OPEN: AtomicU8 = AtomicU8::new(1);
+
+// The run.
+/// 0 idle, 1 asked (waiting for the main script's turn), 2 requested (waiting for the program).
+static PHASE: AtomicU8 = AtomicU8::new(0);
+static PHASE_AT: AtomicU64 = AtomicU64::new(0);
+/// Set while our own calls run, so they are not taken for the game's.
+static OURS: AtomicU8 = AtomicU8::new(0);
+pub(crate) static OUR_TID: AtomicU64 = AtomicU64::new(0);
+/// Our copy's next zone event becomes the garage's (since when, ms; 0 not armed).
+static ARMED_AT: AtomicU64 = AtomicU64::new(0);
+/// The copies are kept in the garage's zone (until the menu is left).
+static HOLD: AtomicU8 = AtomicU8::new(0);
+/// From the zone event given until the garage is over (9 -> 0): the scene follows the car.
+static MOVING: AtomicU8 = AtomicU8::new(0);
+pub(crate) static CAR_AT: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+/// Entity places asked by any script: (handle words) -> (times asked, last place); the player's is the most asked.
+static PLACES: Mutex<Option<HashMap<(u64, u64), (u64, [f32; 3])>>> = Mutex::new(None);
+
+/// For the menu: 0 locked (no garage visited yet), 1 ready, 2 opening, 3 open.
+pub(crate) fn status() -> u8 {
+    if MOVING.load(Relaxed) != 0 {
+        3
+    } else if PHASE.load(Relaxed) != 0 || ARMED_AT.load(Relaxed) != 0 {
+        2
+    } else if HOOKED.load(Relaxed) == 1 && LARP_TLS.load(Relaxed) != TLS_UNKNOWN && ZONE.load(Relaxed) != 0
+        && SPOT_AT[0].load(Relaxed) != 0
+        && (KEPT.load(Relaxed) != 0 && SEEN_MODULE.load(Relaxed) != 0 || far_ready()) {
+        1
+    } else {
+        0
+    }
+}
+
+/// From the menu: opens the garage menu where the car is (when ready).
+pub(crate) fn open() {
+    if status() != 1 { return; }
+    PHASE_AT.store(super::ms(), Relaxed);
+    PHASE.store(1, Relaxed);
+    tracing::info!("garage menu: asked");
+}
+
+/// From the menu: stops waiting, and lets the scene go back.
+pub(crate) fn cancel() {
+    PHASE.store(0, Relaxed);
+    ARMED_AT.store(0, Relaxed);
+    HOLD.store(0, Relaxed);
+    MOVING.store(0, Relaxed);
+    SCENE_CAMERA.store(0, Relaxed);
+    FAR_STEP.store(0, Relaxed);
+    VOLUMES_DROP.store(1, Relaxed);
+    tracing::info!("garage menu: cancelled");
+}
+
+fn spot() -> [f32; 3] {
+    core::array::from_fn(|i| f32::from_bits(SPOT_AT[i].load(Relaxed) as u32))
+}
+
+fn zone() -> (u32, u32) {
+    let z = ZONE.load(Relaxed);
+    (z as u32, (z >> 32) as u32)
+}
+
+fn checked(rva: u64, head: &[u8]) -> Option<u64> {
+    let b = base();
+    (b != 0 && head.iter().enumerate().all(|(i, h)| peek::<u8>(b + rva + i as u64) == Some(*h))).then_some(b + rva)
+}
+
+/// The last garage (zone and spot), kept between games: `%LOCALAPPDATA%\ManualVI\garage.txt`.
+fn saved_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("ManualVI").join("garage.txt"))
+}
+
+fn save() {
+    let (z, s) = (ZONE.load(Relaxed), spot());
+    if z == 0 { return; }
+    let mut text = format!("zone={z:x}\r\nspot={} {} {}\r\n", s[0], s[1], s[2]);
+    let g = [GUID[0].load(Relaxed), GUID[1].load(Relaxed)];
+    if g[0] != 0 { text += &format!("place={:x} {:x}\r\n", g[0], g[1]); }
+    let v = [VOLUMES[0].load(Relaxed), VOLUMES[1].load(Relaxed)];
+    if v[0] != 0 && v[1] != 0 { text += &format!("volumes={:x} {:x}\r\n", v[0], v[1]); }
+    std::thread::spawn(move || {
+        if let Some(p) = saved_file() {
+            let _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
+            let _ = std::fs::write(p, text);
+        }
+    });
+}
+
+fn load() {
+    let Some(text) = saved_file().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+    let get = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k).map(str::trim).map(str::to_owned));
+    let zone = get("zone=").and_then(|v| u64::from_str_radix(&v, 16).ok()).unwrap_or(0);
+    let spot: Vec<f32> = get("spot=").map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+    if zone == 0 || spot.len() != 3 || !spot.iter().all(|v| v.is_finite()) || spot[0].abs() <= 10.0 { return; }
+    ZONE.store(zone, Relaxed);
+    for i in 0..3 { SPOT_AT[i].store(spot[i].to_bits() as u64, Relaxed); }
+    let pair = |k: &str| -> Vec<u64> { get(k).map(|v| v.split_whitespace().filter_map(|x| u64::from_str_radix(x, 16).ok()).collect()).unwrap_or_default() };
+    if let [a, b] = pair("place=")[..] { GUID[0].store(a, Relaxed); GUID[1].store(b, Relaxed); }
+    if let [a, b] = pair("volumes=")[..] { VOLUMES[0].store(a, Relaxed); VOLUMES[1].store(b, Relaxed); }
+    far_defaults();
+    tracing::info!(zone = format_args!("{:x}", zone as u32), "garage menu: last garage read");
+}
+
+/// Hooks the game's code once (called often from the menu's thread: cheap after).
+pub(crate) fn install() {
+    let b = base() as usize;
+    if b == 0 || HOOKED.load(Relaxed) != 0 { return; }
+    // All or nothing: every place checked before any is hooked.
+    let all = checked(RUNNER, &RUNNER_HEAD).is_some() && checked(REQUEST, &REQUEST_HEAD).is_some()
+        && checked(RELEASE, &RELEASE_HEAD).is_some() && checked(START, &START_HEAD).is_some()
+        && checked(NATIVE_PRE, &NATIVE_PRE_HEAD).is_some() && checked(NATIVE_POST, &NATIVE_POST_HEAD).is_some()
+        && checked(STORE_BYTE, &STORE_BYTE_HEAD).is_some() && checked(INIT, &INIT_HEAD).is_some()
+        && checked(ALLOC, &ALLOC_HEAD).is_some() && checked(ROOT, &ROOT_HEAD).is_some();
+    if !all {
+        HOOKED.store(2, Relaxed);
+        tracing::warn!("garage menu: the game's code is not as expected: off");
+        return;
+    }
+    type WithRsi = unsafe extern "C" fn(*mut Regs, u64);
+    // SAFETY: the game's mapped code, each place's first bytes checked by the hook; nothing jumps into them
+    // (function entries, and steps inside the interpreter's handlers whose rsp is 16-aligned there).
+    let r = unsafe {
+        use super::hook::{hook_entry, hook_inside, Before};
+        let with_rsi = |f: WithRsi| std::mem::transmute::<WithRsi, Before>(f);
+        hook_entry(b + RUNNER as usize, &RUNNER_HEAD, with_rsi(on_run))
+            .and_then(|_| hook_entry(b + REQUEST as usize, &REQUEST_HEAD[..6], on_request))
+            .and_then(|_| hook_entry(b + INIT as usize, &INIT_HEAD, on_init))
+            .and_then(|_| hook_inside(b + NATIVE_PRE as usize, &NATIVE_PRE_HEAD, on_native_pre))
+            .and_then(|_| hook_inside(b + NATIVE_POST as usize, &NATIVE_POST_HEAD, on_native))
+            .and_then(|_| hook_inside(b + STORE_BYTE as usize, &STORE_BYTE_HEAD, with_rsi(on_store_byte)))
+    };
+    match r {
+        Ok(()) => {
+            load();
+            HOOKED.store(1, Relaxed);
+            tracing::info!("garage menu: ready once a garage is visited");
+        }
+        Err(e) => {
+            HOOKED.store(2, Relaxed);
+            tracing::warn!(error = %e, "garage menu: off");
+        }
+    }
+}
+
+/// This thread's running script: hash, thread id, running object (zeros when none).
+pub(crate) fn running() -> (u32, u32, u64) {
+    let t: u64;
+    // SAFETY: reads this thread's TEB field.
+    unsafe { core::arch::asm!("mov {}, gs:[0x58]", out(reg) t, options(nostack, readonly, preserves_flags)) };
+    if t == 0 { return (0, 0, 0); }
+    let Some(slot) = tls_offset() else { return (0, 0, 0) };
+    // SAFETY: the game's TLS array (larp's view of it), its block 0 and the running object the game keeps
+    // there while a script runs; each step checked for 0.
+    unsafe {
+        let block = *((t + slot) as *const u64);
+        if block == 0 { return (0, 0, 0); }
+        let obj = *((block + CONTEXT) as *const u64);
+        if obj == 0 { return (0, 0, 0); }
+        let thread = *((obj + 8) as *const u64);
+        if thread == 0 { return (0, 0, 0); }
+        let program = *((thread + 0x270) as *const u64);
+        if program == 0 { return (0, 0, 0); }
+        (*((program + 0x10) as *const u32), *((thread + 0x348) as *const u32), obj)
+    }
+}
+
+/// The module of the function a running object is in (the first frame from `+0x48` back whose `+0x18` is set).
+fn module_of(obj: u64) -> u64 {
+    let Some(mut frame) = peek::<u64>(obj + 0x48).filter(|f| *f != 0) else { return 0 };
+    for _ in 0..256 {
+        match peek::<u64>(frame + 0x18) {
+            Some(0) => frame -= 0x38,
+            Some(_) => return peek::<u64>(frame + 8).unwrap_or(0),
+            None => return 0,
+        }
+    }
+    0
+}
+
+/// The native call at the interpreter's step: handler RVA, arguments, results, their counts.
+fn native_slots(regs: *mut Regs) -> (u32, u64, u64, u32, u32) {
+    // SAFETY: the code's stack (the trampoline gives its first word as `ret`) and the step's own slots.
+    unsafe {
+        let sp = std::ptr::addr_of!((*regs).ret) as u64;
+        (*((sp + 0x30) as *const u32), *((sp + 0xa8) as *const u64), *((sp + 0xb0) as *const u64),
+         *((sp + 0xb8) as *const u32), *((sp + 0xbc) as *const u32))
+    }
+}
+
+/// The zone event's data buffer, when this call reads one (group 0 / type in the first argument).
+fn zone_event(handler: u32, args: u64, argc: u32) -> Option<*mut [u32; 3]> {
+    if handler != EVENT_DATA || args == 0 || argc < 4 { return None; }
+    let (a0, a2, a3) = (peek::<u64>(args)?, peek::<u64>(args + 16)?, peek::<u64>(args + 24)?);
+    (a0 >> 32 == ZONE_EVENT && a2 > 0x10000 && a3 >= 12).then_some(a2 as *mut [u32; 3])
+}
+
+/// Before a native call: while the garage runs for us, places near its spot move to where the car stands.
+unsafe extern "C" fn on_native_pre(regs: *mut Regs) {
+    inject_pre(regs);
+    if MOVING.load(Relaxed) == 0 { return; }
+    {
+        let (handler, args, _, argc, _) = native_slots(regs);
+        view_pre(handler, args, argc);
+        scene_pre(handler, args, argc);
+    }
+    if CAR_AT[0].load(Relaxed) == 0 { return; }
+    if running().0 != WORLDSHOPS { return; }
+    let (_, args, _, argc, _) = native_slots(regs);
+    if args == 0 || argc == 0 || argc > 16 { return; }
+    let n = argc as usize * 2;
+    // SAFETY: the call's argument slots (argc words) on the script's stack, as 32-bit lanes.
+    let lanes = unsafe { std::slice::from_raw_parts_mut(args as *mut u32, n) };
+    shift_lanes(lanes);
+    // The menu camera's natives take their places in blocks passed by address: those too.
+    let handler = native_slots(regs).0;
+    if RIG_NATIVES.contains(&handler) {
+        for i in 0..argc as u64 { shift_block(peek::<u64>(args + 8 * i).unwrap_or(0)); }
+    }
+}
+
+/// After a native call.
+unsafe extern "C" fn on_native(regs: *mut Regs) {
+    let (handler, args, ret, argc, retc) = native_slots(regs);
+    #[cfg(feature = "shop-diag")]
+    super::shop_diag::native(handler, args, ret, argc, retc);
+    far_native(handler, args, ret, argc, retc);
+    inject_post(handler, args, ret, argc, retc);
+    anchor_post(handler, args, argc, ret, retc);
+    view_post(handler, args, argc, ret, retc);
+    scene_post(handler, ret, retc);
+    rig_post(handler, args, argc);
+    // Any script asking an entity's place: kept per handle (the player's is the most asked).
+    if handler == PLACE_OF && args != 0 && ret != 0 {
+        if let (Some(k0), Some(k1), Some(a), Some(b)) = (peek::<u64>(args), peek::<u64>(args + 8), peek::<u64>(ret), peek::<u64>(ret + 8)) {
+            let at = [f32::from_bits(a as u32), f32::from_bits((a >> 32) as u32), f32::from_bits(b as u32)];
+            if let Ok(mut m) = PLACES.lock() {
+                let m = m.get_or_insert_with(HashMap::new);
+                if m.len() < 4096 || m.contains_key(&(k0, k1)) {
+                    let e = m.entry((k0, k1)).or_insert((0, at));
+                    e.0 += 1;
+                    e.1 = at;
+                }
+            }
+        }
+        return;
+    }
+    if handler != EVENT_DATA && handler != SPOT_CALL && handler != GIVE_UP { return; }
+    let (hash, tid, obj) = running();
+    if hash != WORLDSHOPS || tid == 0 { return; }
+    let ours = tid as u64 == OUR_TID.load(Relaxed);
+    let event = zone_event(handler, args, argc);
+    // Our copies once their garage is over (and older ones): they would play a real visit too; their zone
+    // events read as nothing.
+    if let Some(data) = event {
+        let idle = ARMED_AT.load(Relaxed) == 0 && HOLD.load(Relaxed) == 0 && MOVING.load(Relaxed) == 0;
+        if ours && idle || !ours && RETIRED.lock().map(|r| r.contains(&tid)).unwrap_or(false) {
+            // SAFETY: the call's data buffer (12 bytes), just filled.
+            unsafe { *data = [0, 0, 0]; }
+            return;
+        }
+    }
+    // A real visit (not ours, nothing held): the zone it entered, and the garage's spot.
+    if !ours && MOVING.load(Relaxed) == 0 && HOLD.load(Relaxed) == 0 {
+        if let Some(data) = event {
+            // SAFETY: the call's data buffer, just filled.
+            let d = unsafe { *data };
+            if d[2] & 0xff == 1 { LAST_ENTERED.store(d[0] as u64 | (d[1] as u64) << 32, Relaxed); LAST_ENTERED_TID.store(u64::from(tid), Relaxed); }
+        }
+        if handler == SPOT_CALL && argc >= 2 && SPOT_LEARNT.swap(1, Relaxed) == 0 {
+            let (a0, a1) = (peek::<u64>(args).unwrap_or(0), peek::<u64>(args + 8).unwrap_or(0));
+            let at = [f32::from_bits(a0 as u32), f32::from_bits((a0 >> 32) as u32), f32::from_bits(a1 as u32)];
+            if at.iter().all(|v| v.is_finite()) && at[0].abs() > 10.0 {
+                for i in 0..3 { SPOT_AT[i].store(at[i].to_bits() as u64, Relaxed); }
+                tracing::info!(x = at[0], y = at[1], z = at[2], "garage menu: garage spot learnt");
+                save();
+            } else {
+                SPOT_LEARNT.store(0, Relaxed);
+            }
+        }
+    }
+    // Our copy's first zone event, when armed: "entered the garage's zone".
+    if ours && ARMED_AT.load(Relaxed) != 0 {
+        if let Some(data) = event {
+            if ARMED_AT.swap(0, Relaxed) != 0 {
+                // SAFETY: the call's data buffer (12 bytes) and result slot.
+                unsafe {
+                    *data = [zone().0, zone().1, 1];
+                    if ret != 0 && retc > 0 { *(ret as *mut u64) = 0; }
+                }
+                HOLD.store(1, Relaxed);
+                capture_car();
+                MOVING.store(1, Relaxed);
+                tracing::info!(tid, asked = INJECTED.swap(0, Relaxed), "garage menu: garage given");
+                #[cfg(feature = "shop-diag")]
+                super::shop_diag::given(spot());
+            }
+        }
+    }
+    // While held, the garage's "left the zone" reads as "entered" (the flag is the low byte).
+    if HOLD.load(Relaxed) != 0 {
+        if let Some(data) = event {
+            // SAFETY: as above.
+            unsafe {
+                if (*data)[0] == zone().0 && (*data)[2] & 0xff == 0 { (*data)[2] = 1; }
+            }
+        }
+        // The game's own copy gives up at its car stage when this answers 1: while held, 0.
+        if handler == GIVE_UP && ret != 0 && retc > 0 {
+            // SAFETY: the running object's frame stack top (code address, module).
+            let at = unsafe {
+                let frame = *((obj + 0x48) as *const u64);
+                if frame == 0 { 0 } else { (*(frame as *const u64)).wrapping_sub(*((frame + 8) as *const u64)) }
+            };
+            // SAFETY: the call's result slot, just written.
+            if at == GIVE_UP_AT { unsafe { *(ret as *mut u64) = 0 }; }
+        }
+    }
+}
+
+/// The car's place now: the most asked place (the player's), as the scripts last got it.
+fn capture_car() {
+    let top = PLACES.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.values().max_by_key(|v| v.0).copied()));
+    if let Some((_, at)) = top {
+        if at.iter().all(|v| v.is_finite()) && at[0].abs() > 10.0 {
+            for i in 0..3 { CAR_AT[i].store(at[i].to_bits() as u64, Relaxed); }
+            return;
+        }
+    }
+    for c in &CAR_AT { c.store(0, Relaxed); }
+}
+
+/// At a byte field store: worldshops' state machines (state byte +0x28, written by its setter).
+unsafe extern "C" fn on_store_byte(regs: *mut Regs, _rsi: u64) {
+    let (hash, tid, obj) = running();
+    if hash != WORLDSHOPS { return; }
+    // SAFETY: the code's stack (the field operand), the script's value stack and frames, as the handler is
+    // about to use them; the object is the one it writes.
+    unsafe {
+        if *((std::ptr::addr_of!((*regs).ret) as u64 + 0x30) as *const u8) != 0x20 { return; }
+        let frame = *((obj + 0x48) as *const u64);
+        if frame == 0 || (*(frame as *const u64)).wrapping_sub(*((frame + 8) as *const u64)) != STATE_SETTER { return; }
+        let top = *((obj + 0x90) as *const u64);
+        let (value, target) = (*((top - 8) as *const u8), *((top - 16) as *const u64));
+        if target == 0 { return; }
+        let old = *((target + 0x28) as *const u8);
+        let ours = tid != 0 && tid as u64 == OUR_TID.load(Relaxed);
+        #[cfg(feature = "shop-diag")]
+        super::shop_diag::state(ours, tid, target, old, value);
+        // A real visit starting (0 -> 1): the zone it entered is the garage's (only its first state machine's).
+        if !ours && old == 0 && value == 1 && MOVING.load(Relaxed) == 0 && HOLD.load(Relaxed) == 0 {
+            let z = LAST_ENTERED.load(Relaxed);
+            if z != 0 && LAST_ENTERED_TID.load(Relaxed) == u64::from(tid) && ZONE_OPEN.swap(0, Relaxed) != 0 && ZONE.swap(z, Relaxed) != z {
+                SPOT_LEARNT.store(0, Relaxed);
+                tracing::info!(zone = format_args!("{:x}", z as u32), "garage menu: garage learnt");
+            }
+        }
+        // The menu left (5 -> 7): the drive out waits for the real "left the zone".
+        if old == 5 && value == 7 { HOLD.store(0, Relaxed); }
+        // The visit over (9 -> 0).
+        if old == 9 && value == 0 {
+            ZONE_OPEN.store(1, Relaxed);
+            if MOVING.swap(0, Relaxed) != 0 { VOLUMES_DROP.store(1, Relaxed); SCENE_CAMERA.store(0, Relaxed); tracing::info!("garage menu: over"); }
+        }
+    }
+}
+
+/// Before a script thread's init: keeps the arguments of the game's own worldshops starts.
+unsafe extern "C" fn on_init(regs: *mut Regs) {
+    // SAFETY: the trampoline's saved registers.
+    let (hash, args) = unsafe { ((*regs).rdx as u32, (*regs).r8) };
+    if hash != WORLDSHOPS || args == 0 || OURS.load(Relaxed) != 0 { return; }
+    let (w0, w1, data, size) = (
+        peek::<u64>(args).unwrap_or(0), peek::<u64>(args + 8).unwrap_or(0),
+        peek::<u64>(args + 0x10).unwrap_or(0), peek::<u64>(args + 0x18).unwrap_or(0),
+    );
+    if data == 0 || size != 1 { return; }
+    let reference = peek::<u64>(data).unwrap_or(0);
+    #[cfg(feature = "shop-diag")]
+    super::shop_diag::init(w0, w1, data, reference);
+    if reference == 0 { return; }
+    let kept = rooted(reference);
+    if kept != 0 {
+        KEPT_W0.store(w0, Relaxed);
+        KEPT_W1.store(w1, Relaxed);
+        KEPT.store(kept, Relaxed);
+        // The start our far place brought: the known garage's own (a visit elsewhere replaces only KEPT).
+        if FAR_STEP.load(Relaxed) == 1 {
+            let far = rooted(reference);
+            if far != 0 {
+                FAR_W0.store(w0, Relaxed);
+                FAR_W1.store(w1, Relaxed);
+                FAR_KEPT.store(far, Relaxed);
+            }
+        }
+    }
+}
+
+/// A block of the game's own, registered with the managed heap, holding `reference`; 0 when not made.
+fn rooted(reference: u64) -> u64 {
+    let b = base();
+    if checked(ALLOC, &ALLOC_HEAD).is_none() || checked(ROOT, &ROOT_HEAD).is_none() { return 0; }
+    // SAFETY: the game's allocator and root registration, their first bytes checked; called on a script
+    // thread; the block is written before it is registered.
+    unsafe {
+        let alloc: extern "C" fn(u64) -> *mut u64 = std::mem::transmute((b + ALLOC) as usize);
+        let root: extern "C" fn(*mut u64, u64) = std::mem::transmute((b + ROOT) as usize);
+        let block = alloc(8);
+        if block.is_null() { return 0; }
+        block.write(reference);
+        root(block, 8);
+        block as u64
+    }
+}
+
+/// Before the request command: the main script's own requests give the arguments ours copies.
+unsafe extern "C" fn on_request(regs: *mut Regs) {
+    if OURS.load(Relaxed) != 0 { return; }
+    // SAFETY: the trampoline's saved registers; the command's context, as the game passes it.
+    let native = unsafe { (*regs).rcx };
+    let Some(args) = peek::<u64>(native).filter(|a| *a != 0) else { return };
+    let (hash, _, obj) = running();
+    if hash != MAIN { return; }
+    #[cfg(feature = "shop-diag")]
+    super::shop_diag::request(args);
+    let module = module_of(obj);
+    if module == 0 { return; }
+    SEEN_ARG2.store(peek::<u64>(args + 16).unwrap_or(0), Relaxed);
+    SEEN_MODULE.store(module, Relaxed);
+}
+
+/// A native context as the handlers read it.
+#[repr(C)]
+struct Native {
+    args: *mut u64,
+    ret: *mut u64,
+    argc: i32,
+    _rest: [u8; 0x2c],
+}
+
+/// Calls a native handler as the running script.
+fn call(at: u64, args: &mut [u64]) -> u64 {
+    let mut ret = 0u64;
+    let mut ctx = Native { args: args.as_mut_ptr(), ret: &mut ret, argc: args.len() as i32, _rest: [0; 0x2c] };
+    // SAFETY: the game's handler, its bytes checked at install; a context laid out as the game's.
+    unsafe {
+        let f: extern "C" fn(*mut Native) = std::mem::transmute(at as usize);
+        f(&mut ctx);
+    }
+    ret
+}
+
+/// Whether worldshops' program is in memory (None when the store can't be read).
+fn loaded(hash: u32) -> Option<bool> {
+    let b = base();
+    let buckets: u64 = peek(b + STORE_BUCKETS)?;
+    let count: u32 = peek(b + STORE_BUCKET_COUNT)?;
+    let entries: u64 = peek(b + STORE_ENTRIES)?;
+    if buckets == 0 || entries == 0 || count == 0 { return None; }
+    let mut i: u32 = peek(buckets + 4 * (hash % count) as u64)?;
+    for _ in 0..4096 {
+        if i == u32::MAX { return Some(false); }
+        let e = entries + 12 * i as u64;
+        let (h, idx, next): (u32, u32, u32) = (peek(e)?, peek(e + 4)?, peek(e + 8)?);
+        if h == hash {
+            let idx = (idx & 0x3f_ffff) as u64;
+            if idx == 0x3f_ffff { return Some(false); }
+            let slots: u64 = peek(b + STORE + 0x38)?;
+            let size: u32 = peek(b + STORE + 0x40)?;
+            let bitmap: u64 = peek(b + STORE + 0x60)?;
+            let bits: u8 = peek(bitmap + (idx >> 3))?;
+            if bits >> (idx & 7) & 1 == 0 { return Some(false); }
+            return Some(peek::<u64>(slots + idx * size as u64)? != 0);
+        }
+        i = next;
+    }
+    None
+}
+
+/// The runner's entry: on the main script's turn (its context in place), the run's steps.
+unsafe extern "C" fn on_run(regs: *mut Regs, _rsi: u64) {
+    let now = super::ms();
+    #[cfg(feature = "shop-diag")]
+    {
+        // SAFETY: the trampoline's saved registers.
+        let obj = unsafe { (*regs).rcx };
+        let (hash, _, ctx) = running();
+        if hash == MAIN && ctx == obj { super::shop_diag::main_turn(); }
+    }
+    let armed = ARMED_AT.load(Relaxed);
+    if armed != 0 && now.saturating_sub(armed) > ARMED_WAIT_MS {
+        ARMED_AT.store(0, Relaxed);
+        VOLUMES_DROP.store(1, Relaxed);
+        tracing::info!("garage menu: no zone event came: stopped waiting");
+    }
+    let phase = PHASE.load(Relaxed);
+    if phase == 0 && VOLUMES_DROP.load(Relaxed) == 0 { return; }
+    // SAFETY: the trampoline's saved registers.
+    let obj = unsafe { (*regs).rcx };
+    let (hash, _, ctx) = running();
+    if hash != MAIN || ctx != obj { return; }
+    if VOLUMES_DROP.swap(0, Relaxed) != 0 { drop_volumes(); }
+    if phase == 0 { return; }
+    let b = base();
+    if phase == 1 {
+        if now.saturating_sub(PHASE_AT.load(Relaxed)) > 30_000 {
+            PHASE.store(0, Relaxed);
+            FAR_STEP.store(0, Relaxed);
+            tracing::warn!("garage menu: the main script never came to its place: gave up");
+            return;
+        }
+        // No visit this game: the garage's place is made far away, and the game's own worldshops start
+        // (the main script's request for it) teaches what a visit would.
+        let far = far_ready() && !near_garage();
+        USE_FAR.store(u8::from(far), Relaxed);
+        let kept = if far { FAR_KEPT.load(Relaxed) } else { KEPT.load(Relaxed) };
+        if kept == 0 || SEEN_MODULE.load(Relaxed) == 0 {
+            if far && FAR_STEP.swap(1, Relaxed) == 0 && !make_place() {
+                PHASE.store(0, Relaxed);
+                FAR_STEP.store(0, Relaxed);
+            }
+            return;
+        }
+        FAR_STEP.store(0, Relaxed);
+        if far_ready() && !make_volumes() {
+            tracing::warn!("garage menu: far: the garage's volumes could not be made");
+        }
+        // The request's 3rd argument is a type within the module it was made from.
+        if module_of(obj) != SEEN_MODULE.load(Relaxed) { return; }
+        OURS.store(1, Relaxed);
+        call(b + REQUEST, &mut [WORLDSHOPS as u64, 0, SEEN_ARG2.load(Relaxed)]);
+        OURS.store(0, Relaxed);
+        PHASE_AT.store(now, Relaxed);
+        PHASE.store(2, Relaxed);
+        return;
+    }
+    match loaded(WORLDSHOPS) {
+        Some(false) if now.saturating_sub(PHASE_AT.load(Relaxed)) <= LOAD_WAIT_MS => return,
+        Some(true) => {
+            let far = USE_FAR.load(Relaxed) != 0;
+            let reference = peek::<u64>(if far { FAR_KEPT.load(Relaxed) } else { KEPT.load(Relaxed) }).unwrap_or(0);
+            let block = if reference != 0 { rooted(reference) } else { 0 };
+            if block != 0 {
+                let (w0, w1) = if far { (FAR_W0.load(Relaxed), FAR_W1.load(Relaxed)) } else { (KEPT_W0.load(Relaxed), KEPT_W1.load(Relaxed)) };
+                let mut args = [w0, w1, block, 1];
+                OURS.store(1, Relaxed);
+                // SAFETY: the game's start-script function, its bytes checked; arguments as the game's own.
+                let tid = unsafe {
+                    let f: extern "C" fn(u32, *mut [u64; 4]) -> u32 = std::mem::transmute((b + START) as usize);
+                    f(WORLDSHOPS, &mut args)
+                };
+                OURS.store(0, Relaxed);
+                let old = OUR_TID.load(Relaxed) as u32;
+                if old != 0 { if let Ok(mut r) = RETIRED.lock() { if r.len() < 64 { r.push(old); } } }
+                OUR_TID.store(tid as u64, Relaxed);
+                if tid != 0 { ARMED_AT.store(now.max(1), Relaxed); }
+                tracing::info!(tid, "garage menu: started, waiting for a zone event");
+            }
+        }
+        _ => { VOLUMES_DROP.store(1, Relaxed); tracing::warn!("garage menu: worldshops did not load") }
+    }
+    PHASE.store(0, Relaxed);
+    call(b + RELEASE, &mut [WORLDSHOPS as u64]);
+}
+
+/// The car's place now, as the scripts last got it (the most asked place); test logging only.
+#[cfg(feature = "shop-diag")]
+pub(crate) fn car_now() -> Option<[f32; 3]> {
+    PLACES.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.values().max_by_key(|v| v.0).map(|v| v.1)))
+}
+
+#[cfg(feature = "shop-diag")]
+pub(crate) fn spot_now() -> [f32; 3] {
+    spot()
+}
+
+// ---- Far away: the garage made without a visit ----
+//
+// The game makes a garage's location and its zone volumes only near it. From far away:
+// - the location is made from its guid (0x4a965a0, as the scripts make far places), the scripts are told
+//   it was made (the location manager's "made" event), and the main script's event handler is kept from
+//   tearing it down (its type-2 "far" event for it reads as "not valid"); the main script then requests
+//   worldshops and the game starts it, which teaches the start arguments as a visit would;
+// - the garage's two volumes (worldshops asks one by number for its name, the zone by name for its number)
+//   are made where the car stands, as a script makes volumes (0x3c18bb0), with the numbers the streamed ones
+//   have; they are removed when the garage is over or cancelled.
+
+/// The second garage (the one known): its location guid and its volumes (number, name).
+const KNOWN_ZONE: u64 = 0x138C_62F9_8706_7994;
+const KNOWN_GUID: [u64; 2] = [0x4901_11EB_86E7_4883, 0x26A7_952F_ABD1_A19E];
+const KNOWN_VOLUMES: [(u32, u32); 2] = [(0x4AF2_946E, 0x81BD_5C83), (0xABEF_C500, 0x8706_7994)];
+
+/// Natives and functions used (first bytes checked before each use).
+const MAKE_PLACE: u64 = 0x4A9_65A0;
+const MAKE_PLACE_HEAD: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x40, 0x83, 0x79, 0x10];
+const PLACE_VALID: u32 = 0x4A8_8F70;
+/// The main script's place event handler: its "valid" question (code offset in its code part).
+const PLACE_VALID_AT: u64 = 0x2E_70F0;
+const POST: u64 = 0x1FC_5C10;
+const POST_HEAD: [u8; 8] = [0x55, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81];
+const PLAYER_INFO: u64 = 0x4F6_1F30;
+const PLAYER_INFO_HEAD: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x20, 0x85, 0xc9, 0x75];
+const SCOPE_IN: u64 = 0x64_4B10;
+const SCOPE_IN_HEAD: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
+const SCOPE_OUT: u64 = 0x64_4920;
+const SCOPE_OUT_HEAD: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
+const POST_SCOPE: u64 = 0xA92_2DBC;
+const POST_TYPE: u64 = 0xA92_2DB8;
+const POST_PLAYER: u64 = 0xA92_2DC0;
+const MAKE_VOLUME: u64 = 0x3C1_8BB0;
+const MAKE_VOLUME_HEAD: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79];
+const DROP_VOLUME: u64 = 0x3C1_8C10;
+const DROP_VOLUME_HEAD: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79];
+const VOLUME_BY_NAME: u64 = 0x4F1_F810;
+const VOLUME_BY_NAME_HEAD: [u8; 8] = [0x85, 0xc9, 0x0f, 0x84, 0xa5, 0x00, 0x00, 0x00];
+const VOLUME_IDS_CAP: u64 = 0xAB5_D238;
+const VOLUME_IDS: u64 = 0xAB5_D240;
+const SPHERE: u32 = 0xD6B1_6E1E;
+const VOLUME_RADIUS: f32 = 40.0;
+/// worldshops' two volume questions (native, code offset): number -> name, name -> number.
+const NAME_OF: u32 = 0x3C1_9880;
+const NAME_OF_AT: u64 = 0x5_B0EE;
+const NUMBER_OF: u32 = 0x3C1_9990;
+const NUMBER_OF_AT: u64 = 0x3_CEE3;
+
+static GUID: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// The garage's volumes: number | name << 32 (0 unknown).
+static VOLUMES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Our place's handle (its type-2 events are dropped), 0 none.
+static GUARDED: AtomicU64 = AtomicU64::new(0);
+/// 0 nothing, 1 place made (waiting for the game's worldshops start).
+static FAR_STEP: AtomicU8 = AtomicU8::new(0);
+/// Our volumes stand (to be removed), and their removal asked.
+static VOLUMES_MADE: AtomicU8 = AtomicU8::new(0);
+static VOLUMES_DROP: AtomicU8 = AtomicU8::new(0);
+
+/// The known garage's far data, when the saved garage is that one and nothing else was saved.
+fn far_defaults() {
+    if ZONE.load(Relaxed) != KNOWN_ZONE { return; }
+    if GUID[0].load(Relaxed) == 0 {
+        GUID[0].store(KNOWN_GUID[0], Relaxed);
+        GUID[1].store(KNOWN_GUID[1], Relaxed);
+    }
+    for (i, (n, name)) in KNOWN_VOLUMES.iter().enumerate() {
+        if VOLUMES[i].load(Relaxed) == 0 { VOLUMES[i].store(u64::from(*n) | u64::from(*name) << 32, Relaxed); }
+    }
+}
+
+/// Everything a far opening needs is known.
+fn far_ready() -> bool {
+    GUID[0].load(Relaxed) != 0 && VOLUMES.iter().all(|v| v.load(Relaxed) != 0)
+}
+
+fn head_ok(rva: u64, head: &[u8; 8]) -> bool {
+    let b = base();
+    b != 0 && peek::<[u8; 8]>(b + rva).as_ref() == Some(head)
+}
+
+/// Calls a native handler with its own result slots (the game's natives check the count at +0x10).
+fn call_with(at: u64, args: &mut [u64]) -> [u64; 4] {
+    let mut ret = [0u64; 4];
+    let mut ctx = Native { args: args.as_mut_ptr(), ret: ret.as_mut_ptr(), argc: args.len() as i32, _rest: [0; 0x2c] };
+    // SAFETY: the game's handler, its first bytes checked by the caller; a context laid out as the game's.
+    unsafe {
+        let f: extern "C" fn(*mut Native) = std::mem::transmute(at as usize);
+        f(&mut ctx);
+    }
+    ret
+}
+
+/// The garage's location made far away, and the scripts told (on the main script's turn).
+fn make_place() -> bool {
+    let b = base();
+    let heads = [(MAKE_PLACE, MAKE_PLACE_HEAD), (POST, POST_HEAD), (PLAYER_INFO, PLAYER_INFO_HEAD), (SCOPE_IN, SCOPE_IN_HEAD), (SCOPE_OUT, SCOPE_OUT_HEAD)];
+    if heads.iter().any(|(at, h)| !head_ok(*at, h)) {
+        tracing::warn!("garage menu: far: the game's code is not as expected");
+        return false;
+    }
+    let guid = [GUID[0].load(Relaxed), GUID[1].load(Relaxed)];
+    let mut out = [0u64; 4];
+    let ret = call_with(b + MAKE_PLACE, &mut [guid[0], guid[1], out.as_mut_ptr() as u64, 0, 0, 0]);
+    let handle = out[0] & 0xffff_ffff;
+    if ret[0] as u32 != 8 || handle == 0 {
+        tracing::warn!(answer = ret[0] as u32, "garage menu: far: the garage's place was not made");
+        return false;
+    }
+    GUARDED.store(handle, Relaxed);
+    #[repr(C, align(16))]
+    struct Made { guid: [u64; 2], answer: u32, handle: u32 }
+    #[repr(C, align(16))]
+    struct Room([u8; 0x100]);
+    let data = Made { guid, answer: 8, handle: handle as u32 };
+    let (scope, kind, player) = (peek::<u32>(b + POST_SCOPE).unwrap_or(0), peek::<u32>(b + POST_TYPE).unwrap_or(0), peek::<u32>(b + POST_PLAYER).unwrap_or(0));
+    let (mut keep, mut callback) = (Room([0; 0x100]), Room([0; 0x100]));
+    // SAFETY: the game's own calls (heads checked) in the order the location manager makes them after making
+    // a place, on the game thread, with zeroed rooms larger than the game's.
+    let info = unsafe {
+        let scope_in: extern "C" fn(*mut Room, u32) = std::mem::transmute((b + SCOPE_IN) as usize);
+        let scope_out: extern "C" fn(*mut Room) = std::mem::transmute((b + SCOPE_OUT) as usize);
+        let player_info: extern "C" fn(u32) -> u64 = std::mem::transmute((b + PLAYER_INFO) as usize);
+        let post: extern "C" fn(u64, u32, *mut Room, *const Made) = std::mem::transmute((b + POST) as usize);
+        scope_in(&mut keep, scope);
+        let info = player_info(player);
+        if info != 0 { post(info, kind, &mut callback, &data); }
+        scope_out(&mut keep);
+        info
+    };
+    tracing::info!(handle = format_args!("{handle:x}"), told = info != 0, "garage menu: far: garage place made");
+    info != 0
+}
+
+/// The volume named `name`, 0 when none.
+fn volume(name: u32) -> u64 {
+    if !head_ok(VOLUME_BY_NAME, &VOLUME_BY_NAME_HEAD) { return 0; }
+    // SAFETY: the game's lookup by name (first bytes checked), on the game thread.
+    unsafe {
+        let f: extern "C" fn(u32) -> u64 = std::mem::transmute((base() + VOLUME_BY_NAME) as usize);
+        f(name)
+    }
+}
+
+/// A sphere volume named `name` around `at`, as a script makes one; its shape description is kept for the game.
+fn make_volume(name: u32, at: [f32; 3]) -> bool {
+    #[repr(C, align(16))]
+    struct Shape { _pad: u64, kind: u64, centre: [f32; 4], radius: f32, _rest: [f32; 7] }
+    #[repr(C, align(16))]
+    struct Kind([u32; 16]);
+    let kind: &'static mut Kind = Box::leak(Box::new(Kind([0; 16])));
+    kind.0[6] = SPHERE;
+    let shape: &'static mut Shape = Box::leak(Box::new(Shape { _pad: 0, kind: kind as *mut Kind as u64, centre: [at[0], at[1], at[2], 0.0], radius: VOLUME_RADIUS, _rest: [0.0; 7] }));
+    call_with(base() + MAKE_VOLUME, &mut [u64::from(name), &mut shape.kind as *mut u64 as u64])[0] as u32 == name
+}
+
+/// The volume named `name` takes number `number`: its own number and the numbers' table entry for it (made
+/// by a volume named `number`).
+fn renumber(name: u32, number: u32) -> bool {
+    let obj = volume(name);
+    let cap = u64::from(peek::<u32>(base() + VOLUME_IDS_CAP).unwrap_or(0));
+    let table = peek::<u64>(base() + VOLUME_IDS).unwrap_or(0);
+    if obj == 0 || cap == 0 || cap & (cap - 1) != 0 || table == 0 { return false; }
+    let mut i = u64::from(number) & (cap - 1);
+    for _ in 0..cap {
+        match peek::<u32>(table + 16 * i) {
+            Some(0) | None => return false,
+            Some(k) if k == number => {
+                // SAFETY: the game's volume object (just found) and the numbers' table entry for `number`.
+                unsafe {
+                    *((obj + 0x10) as *mut u32) = number;
+                    *((table + 16 * i + 8) as *mut u64) = obj;
+                }
+                return true;
+            }
+            _ => i = (i + 1) & (cap - 1),
+        }
+    }
+    false
+}
+
+/// The garage's volumes where the car stands (when the game has not got its own); true when they stand.
+fn make_volumes() -> bool {
+    if VOLUMES_MADE.load(Relaxed) != 0 { return true; }
+    if !head_ok(MAKE_VOLUME, &MAKE_VOLUME_HEAD) || !head_ok(VOLUME_BY_NAME, &VOLUME_BY_NAME_HEAD) { return false; }
+    let pairs = VOLUMES.each_ref().map(|v| { let v = v.load(Relaxed); (v as u32, (v >> 32) as u32) });
+    // Near the garage the game's own stand: nothing to make.
+    if pairs.iter().all(|(_, name)| volume(*name) != 0) { return true; }
+    let Some(at) = car_place() else { return false };
+    let mut ok = true;
+    for (number, name) in pairs {
+        ok &= (volume(number) != 0 || make_volume(number, at)) && make_volume(name, at) && renumber(name, number);
+    }
+    VOLUMES_MADE.store(1, Relaxed);
+    tracing::info!(ok, "garage menu: far: garage volumes made");
+    ok
+}
+
+/// Our volumes removed (the named ones first: they hold the numbers' entries).
+fn drop_volumes() {
+    if VOLUMES_MADE.swap(0, Relaxed) == 0 || !head_ok(DROP_VOLUME, &DROP_VOLUME_HEAD) { return; }
+    let pairs = VOLUMES.each_ref().map(|v| { let v = v.load(Relaxed); (v as u32, (v >> 32) as u32) });
+    for (_, name) in pairs { call_with(base() + DROP_VOLUME, &mut [u64::from(name), 1]); }
+    for (number, _) in pairs { call_with(base() + DROP_VOLUME, &mut [u64::from(number), 1]); }
+    tracing::info!("garage menu: far: garage volumes removed");
+}
+
+/// The car's place, as the scripts last got it (the most asked place).
+fn car_place() -> Option<[f32; 3]> {
+    let top = PLACES.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.values().max_by_key(|v| v.0).map(|v| v.1)))?;
+    (top.iter().all(|v| v.is_finite()) && top[0].abs() > 10.0).then_some(top)
+}
+
+/// The code offset of the running object's current call.
+fn code_at(obj: u64) -> u64 {
+    let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+    if frame == 0 { return 0; }
+    peek::<u64>(frame).unwrap_or(0).wrapping_sub(peek::<u64>(frame + 8).unwrap_or(0))
+}
+
+/// After a native call, before the rest: our place kept, and what a real visit shows of the volumes.
+fn far_native(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
+    if handler == PLACE_VALID {
+        let g = GUARDED.load(Relaxed);
+        if g == 0 || ret == 0 || retc == 0 || argc == 0 { return; }
+        let a = peek::<u64>(args).unwrap_or(0);
+        if a & 0xffff_ffff != g || (a >> 32) & 0xff != 2 { return; }
+        let (hash, _, obj) = running();
+        // SAFETY: the call's result slot, just written.
+        if hash == MAIN && code_at(obj) == PLACE_VALID_AT { unsafe { *(ret as *mut u64) = 0 }; }
+        return;
+    }
+    // A real visit (our volumes not standing): the garage's volume numbers and names.
+    if (handler == NAME_OF || handler == NUMBER_OF) && VOLUMES_MADE.load(Relaxed) == 0 && argc > 0 && retc > 0 && ret != 0 {
+        let (hash, tid, obj) = running();
+        if hash != WORLDSHOPS || tid as u64 == OUR_TID.load(Relaxed) { return; }
+        let (arg, answer) = (peek::<u64>(args).unwrap_or(0) as u32, peek::<u64>(ret).unwrap_or(0) as u32);
+        if arg == 0 || answer == 0 { return; }
+        let at = code_at(obj);
+        let (i, pair) = if handler == NAME_OF && at == NAME_OF_AT { (0, (arg, answer)) }
+            else if handler == NUMBER_OF && at == NUMBER_OF_AT && arg == zone().0 { (1, (answer, arg)) }
+            else { return };
+        let v = u64::from(pair.0) | u64::from(pair.1) << 32;
+        if VOLUMES[i].swap(v, Relaxed) != v { save(); }
+    }
+}
+
+// ---- No driving: the zone event handed to our copy at once ----
+//
+// worldshops' event pump asks the events of group 0 from a cursor (0x29cc290: group, &cursor, {types, room});
+// it then reads each one's data (0x29cc370). While our copy waits for its zone event, one more "zone" type
+// is added after what the game gave, so its read (answered as the garage's, as for a real one) comes at once.
+const EVENT_TYPES: u32 = 0x29C_C290;
+/// Our copy's cursor before its call (thread id << 32 | cursor), 0 none.
+static CURSOR_BEFORE: AtomicU64 = AtomicU64::new(0);
+
+fn waiting_copy() -> Option<u32> {
+    if ARMED_AT.load(Relaxed) == 0 { return None; }
+    let (hash, tid, _) = running();
+    (hash == WORLDSHOPS && tid != 0 && u64::from(tid) == OUR_TID.load(Relaxed)).then_some(tid)
+}
+
+fn inject_pre(regs: *mut Regs) {
+    let (handler, args, _, argc, _) = native_slots(regs);
+    if handler != EVENT_TYPES || args == 0 || argc < 4 { return; }
+    let Some(tid) = waiting_copy() else { return };
+    let (group, cursor) = (peek::<u64>(args).unwrap_or(1) as u32, peek::<u64>(args + 8).unwrap_or(0));
+    if group != 0 || cursor < 0x10000 { return; }
+    let Some(from) = peek::<u32>(cursor) else { return };
+    CURSOR_BEFORE.store(u64::from(tid) << 32 | u64::from(from), Relaxed);
+}
+
+fn inject_post(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
+    if handler != EVENT_TYPES || args == 0 || argc < 4 { return; }
+    let before = CURSOR_BEFORE.swap(0, Relaxed);
+    let Some(tid) = waiting_copy() else { return };
+    if before == 0 || before >> 32 != u64::from(tid) { return; }
+    let (cursor, types, room) = (peek::<u64>(args + 8).unwrap_or(0), peek::<u64>(args + 16).unwrap_or(0), peek::<u64>(args + 24).unwrap_or(0) as u32);
+    let Some(after) = peek::<u32>(cursor) else { return };
+    let given = after.wrapping_sub(before as u32);
+    if types < 0x10000 || given >= room || room > 0x100 { return; }
+    // SAFETY: the call's cursor and its types room (`room` entries of 4 bytes), as the native fills them.
+    unsafe {
+        *((types + 4 * u64::from(given)) as *mut u32) = ZONE_EVENT as u32;
+        *(cursor as *mut u32) = after + 1;
+        // "More to come": none (what the game had is all given).
+        if ret != 0 && retc > 0 { *(ret as *mut u64) = 0; }
+    }
+    INJECTED.fetch_add(1, Relaxed);
+}
+/// How many times the waiting copy was handed the zone event before it took it (for the log).
+static INJECTED: AtomicU64 = AtomicU64::new(0);
+
+// ---- The overview camera: placed from the garage's anchor object ----
+//
+// worldshops finds its garage's anchor map object by name (0x3cd3160; first in its own scan at 0x419c3,
+// retried each frame while not found) and places its cameras around it; far away that object is not there.
+// While our garage runs, that name's lookups that find nothing are answered with the player (the game's
+// own handle for them, as worldshops itself asks it: in the car, so the car's place and heading).
+const FIND_BY_NAME: u32 = 0x3CD_3160;
+/// The shop's own anchor scan: the name it asks there is the anchor's.
+const ANCHOR_SCAN: u64 = 0x4_19C3;
+const PLAYER: u64 = 0x450_4480;
+const PLAYER_HEAD: [u8; 8] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83];
+static ANCHOR_NAME: AtomicU64 = AtomicU64::new(0);
+static ANCHOR_LINES: AtomicU64 = AtomicU64::new(0);
+
+fn anchor_post(handler: u32, args: u64, argc: u32, ret: u64, retc: u32) {
+    if handler != FIND_BY_NAME || ret == 0 || retc == 0 || args == 0 || argc == 0 || MOVING.load(Relaxed) == 0 { return; }
+    let (hash, tid, obj) = running();
+    if hash != WORLDSHOPS || u64::from(tid) != OUR_TID.load(Relaxed) { return; }
+    let Some(name) = peek::<u32>(args).filter(|n| *n != 0) else { return };
+    let at = code_at(obj);
+    if at == ANCHOR_SCAN { ANCHOR_NAME.store(u64::from(name), Relaxed); }
+    if u64::from(name) != ANCHOR_NAME.load(Relaxed) { return; }
+    let was = [peek::<u64>(ret).unwrap_or(0), peek::<u64>(ret + 8).unwrap_or(0)];
+    if was[0] != 0 || !head_ok(PLAYER, &PLAYER_HEAD) { return; }
+    let player = call_with(base() + PLAYER, &mut []);
+    if player[0] == 0 { return; }
+    // SAFETY: the call's result slots (an entity handle, 16 bytes), just written.
+    unsafe {
+        *(ret as *mut u64) = player[0];
+        *((ret + 8) as *mut u64) = player[1];
+    }
+    if ANCHOR_LINES.fetch_add(1, Relaxed) < 12 {
+        tracing::info!(at = format_args!("{at:x}"), name = format_args!("{name:x}"), player = format_args!("{:x},{:x}", player[0], player[1]), "garage menu: camera anchor is the player");
+    }
+}
+
+// ---- The menu's view: the drive-in scene's camera kept ----
+//
+// When its menu opens, worldshops' menu code stops showing script cameras (0x3cd5ee0 with 0, at 0x3a9c2d
+// and 0x63c02 of the shared part), and what shows is the garage's own fixed camera: at the real garage.
+// The drive-in scene's camera (made at 0x47ab4, dropped when the garage is left) still looks at the car
+// then. While our garage runs, those calls at the menu's opening (the first of them and the ones right
+// after) make it the active camera and read "show"; from the first move in the menu on they are left as
+// they are, so each row's own camera shows.
+const MAKE_CAMERA: u32 = 0x3CC_FE80;
+const SCENE_CAMERA_AT: u64 = 0x4_7AB4;
+const DROP_CAMERA: u32 = 0x3CD_00E0;
+const SHOW_CAMERAS: u32 = 0x3CD_5EE0;
+const MENU_HIDES_AT: [u64; 2] = [0x3A_9C2D, 0x6_3C02];
+const CAMERA_ON: u64 = 0x3CD_64A0;
+const CAMERA_ON_HEAD: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79];
+/// How long after the first such call the opening lasts (ms).
+const OPENING_MS: u64 = 400;
+static SCENE_CAMERA: AtomicU64 = AtomicU64::new(0);
+/// When this run's opening began (ms; 0 before).
+static OPENED_AT: AtomicU64 = AtomicU64::new(0);
+static VIEW_LINES: AtomicU64 = AtomicU64::new(0);
+
+/// Whether this native call is our garage's, while it runs: its running object.
+fn ours_moving() -> Option<u64> {
+    if MOVING.load(Relaxed) == 0 { return None; }
+    let (hash, tid, obj) = running();
+    (hash == WORLDSHOPS && u64::from(tid) == OUR_TID.load(Relaxed)).then_some(obj)
+}
+
+/// Before a native call: the menu's "stop showing script cameras" shows the scene's camera instead.
+fn view_pre(handler: u32, args: u64, argc: u32) {
+    if handler != SHOW_CAMERAS || args == 0 || argc == 0 { return; }
+    let camera = SCENE_CAMERA.load(Relaxed);
+    if camera == 0 { return; }
+    let Some(obj) = ours_moving() else { return };
+    let at = code_at(obj);
+    if !MENU_HIDES_AT.contains(&at) || peek::<u32>(args) != Some(0) || !head_ok(CAMERA_ON, &CAMERA_ON_HEAD) { return; }
+    let now = super::ms().max(1);
+    let opened = match OPENED_AT.compare_exchange(0, now, Relaxed, Relaxed) { Ok(_) => now, Err(at) => at };
+    if now.saturating_sub(opened) > OPENING_MS { return; }
+    call_with(base() + CAMERA_ON, &mut [camera, 1]);
+    // SAFETY: the call's first argument slot on the script's stack.
+    unsafe { *(args as *mut u64) = 1; }
+    if VIEW_LINES.fetch_add(1, Relaxed) < 8 {
+        tracing::info!(at = format_args!("{at:x}"), camera, "garage menu: the menu keeps the scene's camera");
+    }
+}
+
+/// After a native call: the scene's camera, from its making to its dropping.
+fn view_post(handler: u32, args: u64, argc: u32, ret: u64, retc: u32) {
+    if handler == MAKE_CAMERA && ret != 0 && retc != 0 {
+        let Some(obj) = ours_moving() else { return };
+        if code_at(obj) == SCENE_CAMERA_AT {
+            SCENE_CAMERA.store(u64::from(peek::<u32>(ret).unwrap_or(0)), Relaxed);
+            OPENED_AT.store(0, Relaxed);
+        }
+    } else if handler == DROP_CAMERA && args != 0 && argc != 0 {
+        let camera = SCENE_CAMERA.load(Relaxed);
+        if camera != 0 && peek::<u32>(args).map(u64::from) == Some(camera) && ours_moving().is_some() { SCENE_CAMERA.store(0, Relaxed); }
+    }
+}
+
+// ---- The drive-in scene: skipped ----
+//
+// Given its garage, worldshops plays a drive-in scene (0x478e9): the car is put at the scene's start
+// (0x3c135b0 at 0x47a8d), the player is given a drive task (0x4a95de0 at 0x47c32), each frame the car's
+// speed is set (0x4a96f40 at 0x4775d), and the scene is over (0x47c8e) once its camera stopped moving
+// (0x3cd3b40 at 0x47cc0) and that task ended. While our garage runs, those three calls are made for no
+// one (their entity handle emptied) and the camera reads as "stopped": the car stays as it stands and the
+// menu opens at once.
+const CAMERA_MOVING: u32 = 0x3CD_3B40;
+const SCENE_WAITS_AT: u64 = 0x4_7CC0;
+/// (native, where in worldshops, slots): calls whose first entities (2 slots each) are emptied. The drive
+/// task names the player and the car: with only the player emptied it is still given.
+const SCENE_MOVES: [(u32, u64, u64); 3] = [(0x3C1_35B0, 0x4_7A8D, 2), (0x4A9_5DE0, 0x4_7C32, 4), (0x4A9_6F40, 0x4_775D, 2)];
+static SCENE_LINES: AtomicU64 = AtomicU64::new(0);
+
+fn scene_pre(handler: u32, args: u64, argc: u32) {
+    if args == 0 || !SCENE_MOVES.iter().any(|(h, _, _)| *h == handler) { return; }
+    let Some(obj) = ours_moving() else { return };
+    let at = code_at(obj);
+    let Some(&(_, _, slots)) = SCENE_MOVES.iter().find(|(h, a, _)| *h == handler && *a == at) else { return };
+    if u64::from(argc) < slots { return; }
+    // SAFETY: the call's first argument slots on the script's stack (argc of them, at least `slots`).
+    unsafe { for i in 0..slots { *((args + 8 * i) as *mut u64) = 0; } }
+    if SCENE_LINES.fetch_add(1, Relaxed) < 4 { tracing::info!(at = format_args!("{at:x}"), "garage menu: the scene's move is skipped"); }
+}
+
+fn scene_post(handler: u32, ret: u64, retc: u32) {
+    if handler != CAMERA_MOVING || ret == 0 || retc == 0 { return; }
+    let Some(obj) = ours_moving() else { return };
+    if code_at(obj) != SCENE_WAITS_AT || peek::<u32>(ret) == Some(0) { return; }
+    // SAFETY: the call's result slot, just written.
+    unsafe { *(ret as *mut u64) = 0; }
+}
+
+/// The far place's worldshops start (its arguments, kept as KEPT is), and whether this run uses it.
+static FAR_W0: AtomicU64 = AtomicU64::new(0);
+static FAR_W1: AtomicU64 = AtomicU64::new(0);
+static FAR_KEPT: AtomicU64 = AtomicU64::new(0);
+static USE_FAR: AtomicU8 = AtomicU8::new(0);
+
+/// The game's own volumes of the garage stand (the player is near it).
+fn near_garage() -> bool {
+    if VOLUMES_MADE.load(Relaxed) != 0 { return false; }
+    VOLUMES.iter().all(|v| { let v = v.load(Relaxed); v != 0 && volume((v >> 32) as u32) != 0 })
+}
+
+/// The camera rig natives (by name 0x5a54414d and a part hash; a block by address).
+const RIG_NATIVES: std::ops::Range<u32> = 0x3CD_4B00..0x3CD_5400;
+const RIG_BLOCK: usize = 16;
+
+/// Places near the garage's spot among these lanes (x, y, then z next) move by (car - spot).
+fn shift_lanes(lanes: &mut [u32]) {
+    let (car, s) = (core::array::from_fn::<f32, 3, _>(|i| f32::from_bits(CAR_AT[i].load(Relaxed) as u32)), spot());
+    if car[0] == 0.0 || s[0] == 0.0 { return; }
+    let d = [car[0] - s[0], car[1] - s[1], car[2] - s[2]];
+    let n = lanes.len();
+    let near = |v: u32, c: f32, r: f32| { let f = f32::from_bits(v); f.is_finite() && (f - c).abs() < r };
+    let mut i = 0;
+    while i + 1 < n {
+        if near(lanes[i], s[0], 100.0) && near(lanes[i + 1], s[1], 100.0) {
+            lanes[i] = (f32::from_bits(lanes[i]) + d[0]).to_bits();
+            lanes[i + 1] = (f32::from_bits(lanes[i + 1]) + d[1]).to_bits();
+            // z: the next lane, or the next word's low lane.
+            for z in [i + 2, (i + 3) & !1] {
+                if z < n && near(lanes[z], s[2], 40.0) { lanes[z] = (f32::from_bits(lanes[z]) + d[2]).to_bits(); break; }
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// A block a camera rig native reads or fills (when `at` is a readable address): its places moved.
+fn shift_block(at: u64) {
+    if at < 0x1_0000 || at > 0x7fff_ffff_0000 || at & 3 != 0 { return; }
+    let Some(mut lanes) = peek::<[u32; RIG_BLOCK]>(at) else { return };
+    let was = lanes;
+    shift_lanes(&mut lanes);
+    if lanes != was {
+        // SAFETY: the block just read whole at this address (the native's argument), written back the same size.
+        unsafe { *(at as *mut [u32; RIG_BLOCK]) = lanes; }
+    }
+}
+
+/// After a camera rig native, while our garage runs: what it filled, moved too.
+fn rig_post(handler: u32, args: u64, argc: u32) {
+    if !RIG_NATIVES.contains(&handler) || MOVING.load(Relaxed) == 0 || args == 0 || argc > 16 { return; }
+    if running().0 != WORLDSHOPS { return; }
+    for i in 0..argc as u64 { shift_block(peek::<u64>(args + 8 * i).unwrap_or(0)); }
+}

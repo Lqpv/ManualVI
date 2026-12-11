@@ -57,6 +57,11 @@ pub(crate) mod perf;
 pub(crate) mod tc;
 pub(crate) mod letterbox;
 pub(crate) mod launch;
+pub(crate) mod shop;
+#[cfg(feature = "shop-diag")]
+pub(crate) mod shop_diag;
+#[cfg(feature = "garage-test")]
+pub(crate) mod garage;
 use hook::Regs;
 use hook as callhook;
 
@@ -712,7 +717,7 @@ unsafe fn wr<T: Copy>(at: u64, off: u64, v: T) {
     unsafe { ((at + off) as *mut T).write_unaligned(v) }
 }
 
-fn pointer_ok(at: u64) -> bool {
+pub(crate) fn pointer_ok(at: u64) -> bool {
     at >= 0x1_0000 && at >> 47 == 0 && at & 7 == 0
 }
 
@@ -820,6 +825,8 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
         unsafe { drive::update(rsi) };
         // Traction control: the driven wheels' slip sets how much of RT the pad passes.
         tc::update(rsi, now);
+        #[cfg(feature = "garage-test")]
+        garage::probe(ms());
         // The engine of this gearbox (`[drivetrain + 0x10]`: + 0x2a0 the engine, + 0x2a8 the gearbox), for the
         // slipping clutch to hold its revs.
         // SAFETY: the drivetrain the title is updating; each pointer checked before it is read.
@@ -1369,6 +1376,8 @@ unsafe extern "C" fn controls_entered(regs: *mut Regs) {
         return;
     }
     CI_PLAYER.fetch_add(1, Relaxed);
+    #[cfg(feature = "garage-test")]
+    garage::PLAYER_VEHICLE.store(vehicle, Relaxed);
     seat_step(controls);
     if let Some(store) = store_of(controls) {
         PLAYER_STORE.store(store, Relaxed);

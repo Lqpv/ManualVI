@@ -1,12 +1,18 @@
 [package]
 name = "manual6"
-version = "1.8.0"
+version = "1.9.0"
 edition = "2024"
 license-file = "LICENSE"
 
 [lib]
 crate-type = ["cdylib"]
 path = "src/lib.rs"
+
+[features]
+# Test only, never in a release: the garage menu research (src/manual_gearbox/garage.rs).
+garage-test = []
+# Test only, never in a release: what the garage menu needs to open without a visit (src/manual_gearbox/shop_diag.rs).
+shop-diag = []
 
 [dependencies]
 anyhow = "1.0.104"

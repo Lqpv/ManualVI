@@ -146,6 +146,7 @@ namespace Manual6
                 case "perf": return L("الأداء", "Performance");
                 case "perfshow": return L("لوحة الأداء", "Performance panel");
                 case "perfreset": return L("تصفير الأرقام", "Reset the figures");
+                case "garage": return L("قائمة تعديل الكراج (تجريبي)", "Garage tuning menu (beta)");
                 case "menu": return L("إعدادات المنيو", "Menu Settings");
                 case "menulang": return L("لغة المنيو", "Menu language");
                 case "menuplace": return L("المكان", "Position");
@@ -164,7 +165,7 @@ namespace Manual6
             if (Get("page") == "perf") return L("الأداء: 0-100، أعلى سرعة، G", "Performance: 0-100, top speed, G");
             if (Get("page") == "gauge") return place ? L("مكان العداد", "Gauge Position") : L("إعدادات العداد", "Gauge Settings");
             if (Get("page") == "menu") return place ? L("مكان المنيو", "Menu Position") : L("إعدادات المنيو", "Menu Settings");
-            return row == "drive" || row == "manual" || row == "tc" || row == "launch" || row == "perf" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
+            return row == "drive" || row == "manual" || row == "tc" || row == "launch" || row == "perf" || row == "garage" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
         }
 
         string Value(string row, GaugeSettings set)
@@ -230,6 +231,14 @@ namespace Manual6
                 case "menu": return Ar ? "‹" : "›";
                 case "perfshow": return set.Perf ? L("شغّال", "On") : L("طافي", "Off");
                 case "perfreset": return "✕";
+                case "garage":
+                    switch (Get("garage"))
+                    {
+                        case "1": return L("اضغط للفتح", "Press to open");
+                        case "2": return L("تجهيز… انتظر شوي (اضغط للإلغاء)", "Getting ready… wait a little (press to cancel)");
+                        case "3": return L("مفتوحة (اضغط للإلغاء)", "Open (press to cancel)");
+                    }
+                    return L("مقفلة: ادخل كراج واطلع أول", "Locked: enter and leave a garage first");
                 case "menulang": return lang == "en" ? "English" : "العربية";
                 case "menuplace":
                     switch (Get("menuplace"))

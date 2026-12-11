@@ -137,20 +137,26 @@ impl Asm {
 
 /// The trampoline: keep the state, `before(regs, rsi)`, put it back, run `replaced`, go on to `resume`.
 fn trampoline(before: usize, replaced: &[u8], resume: usize) -> Vec<u8> {
+    trampoline_framed(before, replaced, resume, FRAME)
+}
+
+/// [`trampoline`] with the frame given: [`FRAME`] where `rsp` is 8 mod 16 (a function's entry), `FRAME + 8`
+/// where it is 16-aligned (inside a function's body), so the routine is called with `rsp` aligned.
+fn trampoline_framed(before: usize, replaced: &[u8], resume: usize, frame: i32) -> Vec<u8> {
     let mut a = Asm::default();
     // pushfq; push r11, r10, r9, r8, rdx, rcx, rax: the lowest is rax, as `Regs` has it.
     a.put(&[0x9C, 0x41, 0x53, 0x41, 0x52, 0x41, 0x51, 0x41, 0x50, 0x52, 0x51, 0x50]);
-    a.move_rsp(-FRAME);
+    a.move_rsp(-frame);
     for n in 0..SAVED_XMM as u8 {
         a.xmm(n, XMM_AT + 16 * n, true);
     }
-    a.put(&[0x48, 0x8D, 0x8C, 0x24]).put(&FRAME.to_le_bytes()); // lea rcx, [rsp + FRAME]: the Regs
+    a.put(&[0x48, 0x8D, 0x8C, 0x24]).put(&frame.to_le_bytes()); // lea rcx, [rsp + frame]: the Regs
     a.put(&[0x48, 0x89, 0xF2]); // mov rdx, rsi
     a.call_abs(before as u64);
     for n in 0..SAVED_XMM as u8 {
         a.xmm(n, XMM_AT + 16 * n, false);
     }
-    a.move_rsp(FRAME);
+    a.move_rsp(frame);
     // pop rax, rcx, rdx, r8, r9, r10, r11; popfq
     a.put(&[0x58, 0x59, 0x5A, 0x41, 0x58, 0x41, 0x59, 0x41, 0x5A, 0x41, 0x5B, 0x9D]);
     a.put(replaced);
@@ -358,6 +364,27 @@ pub unsafe fn hook_entry(entry: usize, prologue: &[u8], before: Before) -> Resul
     patch.resize(prologue.len(), 0xCC); // never run: the trampoline comes back past them
     // SAFETY: the caller's promise.
     unsafe { overwrite(entry, &patch) }
+}
+
+/// [`hook_entry`] for a place inside a function's body, where `rsp` is 16-aligned: `Regs::ret` is then the
+/// word at the code's `rsp` (its stack, not a return address).
+///
+/// # Safety
+/// As [`hook_entry`]; also, nothing jumps into the replaced bytes but to their first.
+pub unsafe fn hook_inside(at: usize, replaced: &[u8], before: Before) -> Result<()> {
+    if replaced.len() < 5 {
+        bail!("{} bytes leave no room for a jump", replaced.len());
+    }
+    // SAFETY: the caller's mapped code.
+    let found = unsafe { code_at(at, replaced.len()) };
+    if found != replaced {
+        bail!("the code at {at:#x} is {found:02x?}, not {replaced:02x?}");
+    }
+    let t = place(at, &trampoline_framed(before as usize, replaced, at + replaced.len(), FRAME + 8))?;
+    let mut patch = rel_jump(0xE9, at, t)?.to_vec();
+    patch.resize(replaced.len(), 0xCC);
+    // SAFETY: the caller's promise.
+    unsafe { overwrite(at, &patch) }
 }
 
 /// The address of a stub calling `after` (see the module); made once for each routine.

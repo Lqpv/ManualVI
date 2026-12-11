@@ -47,6 +47,8 @@ enum Row {
     Perf,
     PerfShow,
     PerfReset,
+    /// The game's garage tuning menu where the car stands (experimental; locked until a garage is visited).
+    Garage,
     /// Opens the gauge's page.
     Gauge,
     /// Opens the menu's own page.
@@ -68,7 +70,7 @@ enum Row {
     MenuY,
 }
 
-const MAIN: [Row; 8] = [Row::Drive, Row::Manual, Row::Tc, Row::Launch, Row::Perf, Row::Bars, Row::Gauge, Row::Menu];
+const MAIN: [Row; 9] = [Row::Drive, Row::Manual, Row::Tc, Row::Launch, Row::Perf, Row::Garage, Row::Bars, Row::Gauge, Row::Menu];
 const PERF: [Row; 2] = [Row::PerfShow, Row::PerfReset];
 const MENU_ROWS: [Row; 5] = [Row::MenuLang, Row::MenuSize, Row::MenuPlace, Row::MenuX, Row::MenuY];
 /// The moves' range in steps; a step is half a percent of the screen (Gauges.cs, Menu.cs).
@@ -349,6 +351,18 @@ impl Menu {
                 self.gauge_dirty = true;
                 return;
             }
+            Row::Garage => {
+                match manual_gearbox::shop::status() {
+                    // Opened: this menu goes, so the garage's gets the pad.
+                    1 => {
+                        manual_gearbox::shop::open();
+                        self.open = false;
+                    }
+                    2 | 3 => manual_gearbox::shop::cancel(),
+                    _ => {}
+                }
+                return;
+            }
             Row::PerfReset => {
                 manual_gearbox::perf::reset();
                 tracing::info!("manual6: performance figures reset (menu)");
@@ -423,7 +437,7 @@ impl Menu {
     fn write_state(&self) {
         let (wanted, own) = (drive::WANTED.load(Relaxed), drive::OWN.load(Relaxed));
         let text = format!(
-            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\ntc={}\r\nbars={}\r\nlaunch={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\n",
+            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\ntc={}\r\nbars={}\r\nlaunch={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\ngarage={}\r\n",
             u8::from(self.open),
             format!("{:?}", self.page).to_lowercase(),
             self.sel,
@@ -441,6 +455,7 @@ impl Menu {
             self.look.percent("size", MENU_SIZE, 100),
             self.look.steps("dx"),
             self.look.steps("dy"),
+            manual_gearbox::shop::status(),
         );
         let path = menu_file();
         let tmp = path.with_extension("tmp");
@@ -587,6 +602,11 @@ pub fn start() {
             std::thread::sleep(Duration::from_millis(30));
             // The black bars as asked (once the title's image is known; nothing to do when they already are).
             manual_gearbox::letterbox::sync();
+            #[cfg(feature = "garage-test")]
+            manual_gearbox::garage::install();
+            // The garage menu's hooks (they learn from the first real visit).
+            #[cfg(not(feature = "garage-test"))]
+            manual_gearbox::shop::install();
             let now = Instant::now();
             // SAFETY: plain queries.
             let front = unsafe {

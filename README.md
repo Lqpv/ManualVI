@@ -51,6 +51,9 @@
 - **لانش كنترول** (من المنيو: 40٪ إلى 80٪ من أعلى لفة): وأنت واقف اضغط LT و RT كامل، يفك الكلتش ويثبّت اللفات
   (لمبة LAUNCH خضراء)، وفك LT تنطلق. وهو شغّال، LT و RT وأنت واقف لانش مو برن اوت.
 - **الأشرطة السوداء** (من المنيو): تشيل الأشرطة السوداء اللي فوق وتحت الصورة، وترجعها.
+- **قائمة تعديل الكراج (تجريبي)** (من المنيو): تفتح قائمة تعديل السيارة حقت اللعبة نفسها وأنت في أي مكان، بدون ما تروح
+  الكراج. أول مرة لازم تدخل كراج تعديل بسيارتك وتطلع منه عشان المود يتعرف عليه، وبعدها الزر ينفتح. وأنت راكب السيارة
+  اضغط الزر وانتظر شوي (من ثواني إلى نص دقيقة تقريباً) وتطلع القائمة والكاميرا عند سيارتك. تشتغل على نسخة اللعبة 1.0.2.1 بس.
 - **الأداء** (من المنيو): لوحة جنب العداد فيها وقت 0-100 كم/س (أو 0-60 ميل/س) من الوقوف مع أفضل وقت، وأعلى
   سرعة، وقوة G الحين وأعلى قيمة. تشغّلها وتطفيها وتصفّر أرقامها من صفحة الأداء في المنيو.
 - **تبديل نوع الدفع** (من المنيو): دفع رباعي (AWD) أو خلفي (RWD) أو أمامي (FWD) للسيارة اللي أنت فيها. نوع الدفع
@@ -122,6 +125,10 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
   the revs are held (a green LAUNCH lamp); let LT go to launch. While it is on, LT and RT standing launch instead of a
   burnout.
 - **Black bars** (in the menu): removes the black bars above and below the picture, or brings them back.
+- **Garage tuning menu (beta)** (in the menu): opens the game's own car tuning menu wherever you are, without
+  driving to the garage. Drive into a tuning garage and out once first, so the mod learns it; the row then unlocks.
+  In your car, press it and wait a little (a few seconds to about half a minute): the menu opens with the camera at
+  your car. Game build 1.0.2.1 only.
 - **Performance** (in the menu): a panel by the gauge with the time from a standstill to 100 km/h (or 60 mph) and
   the best, the top speed, and the G force now and its peak. Turned on / off and reset on the menu's Performance page.
 - **Drive layout** (in the menu): all-wheel, rear-wheel or front-wheel drive for the car you drive, shown under the

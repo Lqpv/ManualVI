@@ -1,0 +1,670 @@
+//! Test only (the `shop-diag` feature, never in a release): what the garage menu needs to open without a
+//! garage visit.
+//!
+//! On a real visit, the main script requests worldshops with a per-garage object (the request's 2nd
+//! argument) and starts it with a reference into that object. Here:
+//! - the main script's last native calls before that request go to `logs\manual6-shopdiag-ring{n}.txt`
+//!   (where the object came from);
+//! - the object and the reference are dumped, and every place in memory holding either is listed in
+//!   `logs\manual6-shopdiag-scan{n}.txt` (where the game keeps it, so it can be found after a fresh start);
+//! - worldshops' state changes and the car's distance from the garage are logged.
+use super::peek;
+use super::shop::{running, CAR_AT, MAIN, OUR_TID, WORLDSHOPS};
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// The main script's last native calls: handler, code offset, argc, 4 arguments, 2 results.
+static RING: Mutex<Option<VecDeque<[u64; 9]>>> = Mutex::new(None);
+/// The per-garage object of the last worldshops request.
+static OBJECT: AtomicU64 = AtomicU64::new(0);
+static DUMPS: AtomicU64 = AtomicU64::new(0);
+static SCANS: AtomicU64 = AtomicU64::new(0);
+
+fn logs() -> std::path::PathBuf {
+    crate::root().join("logs")
+}
+
+/// A word as shown: image addresses as `r` + offset.
+fn shown(v: u64) -> String {
+    let b = super::base();
+    if b != 0 && v >= b && v < b + 0xb10_0000 { format!("r{:x}", v - b) } else { format!("{v:x}") }
+}
+
+/// `n` words from `at`, with their offsets.
+fn words(at: u64, from: i64, n: u64) -> String {
+    (0..n).map(|i| {
+        let off = from + 8 * i as i64;
+        let v = peek::<u64>(at.wrapping_add_signed(off));
+        format!("{off:+x}:{}", v.map_or("??".into(), shown))
+    }).collect::<Vec<_>>().join(" ")
+}
+
+/// Our worldshops copy's native calls after it was given its garage, a line per burst (calls less than 5 ms
+/// apart: one turn) in `logs\manual6-shopdiag-trace.txt`: when, how long, how many, the script's call stack
+/// at its first call and at its first catalog item, and each calling place with its count and last result.
+struct Burst { t0: u64, last: u64, n: u64, items: u64, first: String, item: String, sites: Vec<(u64, u64, u64, u64, u64)> }
+static CALLS: Mutex<Option<Burst>> = Mutex::new(None);
+static CALLS_UNTIL: AtomicU64 = AtomicU64::new(0);
+const ITEM_AT: u64 = 0xfcb0;
+
+fn stack(obj: u64) -> String {
+    let (top, floor) = (peek::<u64>(obj + 0x48).unwrap_or(0), peek::<u64>(obj + 0x50).unwrap_or(0));
+    let mut out = String::new();
+    let mut f = top;
+    for _ in 0..48 {
+        if f == 0 || f < floor { break; }
+        let code = peek::<u64>(f + 8).unwrap_or(0);
+        let at = peek::<u64>(f).unwrap_or(0).wrapping_sub(code);
+        let _ = write!(out, "{:x}:{:x} ", code >> 20, at);
+        f -= 0x38;
+    }
+    out
+}
+
+fn put(text: &str) {
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(logs().join("manual6-shopdiag-trace.txt")) {
+        let _ = f.write_all(text.as_bytes());
+    }
+}
+
+fn flush(b: &mut Burst) {
+    if b.n == 0 { return; }
+    let mut text = format!("burst t0={} dur={} n={} items={} first=[{}] item=[{}] sites=", b.t0, b.last - b.t0, b.n, b.items, b.first.trim_end(), b.item.trim_end());
+    for (h, at, code, count, res) in &b.sites { let _ = write!(text, "{h:x}@{:x}:{at:x}*{count}={res:x} ", code >> 20); }
+    text.push('\n');
+    put(&text);
+    *b = Burst { t0: 0, last: 0, n: 0, items: 0, first: String::new(), item: String::new(), sites: Vec::new() };
+}
+
+fn trace(obj: u64, handler: u32, _args: u64, ret: u64, _argc: u32, retc: u32) {
+    let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+    if frame == 0 { return; }
+    let code = peek::<u64>(frame + 8).unwrap_or(0);
+    let at = peek::<u64>(frame).unwrap_or(0).wrapping_sub(code);
+    let res = if ret != 0 && retc > 0 { peek::<u64>(ret).unwrap_or(0) } else { 0 };
+    let now = super::ms();
+    let Ok(mut guard) = CALLS.lock() else { return };
+    let Some(b) = guard.as_mut() else { return };
+    if b.n != 0 && now.saturating_sub(b.last) > 5 { flush(b); }
+    if b.n == 0 { b.t0 = now; b.first = stack(obj); }
+    b.last = now;
+    b.n += 1;
+    if at == ITEM_AT {
+        if b.items == 0 { b.item = stack(obj); }
+        b.items += 1;
+    }
+    match b.sites.iter_mut().find(|s| s.0 == handler as u64 && s.1 == at && s.2 == code) {
+        Some(s) => { s.3 += 1; s.4 = res; }
+        None => if b.sites.len() < 160 { b.sites.push((handler as u64, at, code, 1, res)); }
+    }
+}
+
+fn trace_out(target: u64, old: u8, value: u8) {
+    if let Ok(mut guard) = CALLS.lock() { if let Some(b) = guard.as_mut() { flush(b); } }
+    put(&format!("== machine {target:#x} {old} -> {value} at {}\n", super::ms()));
+}
+
+/// After any native call: the main script's go to the ring.
+pub(crate) fn native(handler: u32, args: u64, ret: u64, argc: u32, retc: u32) {
+    let (hash, tid, obj) = running();
+    if hash == WORLDSHOPS {
+        if tid != 0 && tid as u64 == OUR_TID.load(Relaxed) && super::ms() < CALLS_UNTIL.load(Relaxed) { trace(obj, handler, args, ret, argc, retc); }
+        if handler == 0x3E8_C660 && SEAT.load(Relaxed) != 0 && ret != 0 && retc > 0 {
+            let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+            let at = if frame != 0 { peek::<u64>(frame).unwrap_or(0).wrapping_sub(peek::<u64>(frame + 8).unwrap_or(0)) } else { 0 };
+            if (at == 0x3_CF90 || at == 0x3_D10D) && peek::<u64>(ret) == Some(0) {
+                // SAFETY: the native's answer slot, the interpreter's, right after the call.
+                unsafe { *(ret as *mut u64) = 1; }
+                if SEAT_LINES.fetch_add(1, Relaxed) < 5 { tracing::info!(at = format_args!("{at:x}"), "shop diag: worldshops told the player is in a car"); }
+            }
+        }
+        // Camera natives, without the per-frame ones (the menu's data reads, the text ones).
+        let camera = ((0x3CC_0000..0x3CE_0000).contains(&handler) && !(0x3CD_4B00..0x3CD_5400).contains(&handler)
+            && !(0x3CD_A000..0x3CD_B000).contains(&handler) && handler != 0x3CC_F7C0 && handler != 0x3CD_46A0)
+            || handler == 0x3C0_9D00 || handler == 0x3C0_A7B0
+            // The drive-in scene's: tasks and their checks, the car's placing.
+            || handler == 0x4A9_5DE0 || handler == 0x4A9_6F40 || handler == 0x44B_F470 || handler == 0x4BC_FBB0 || handler == 0x3C1_35B0;
+        if (0x3CD_4B00..0x3CD_5400).contains(&handler) && super::ms() < SHOP_LOG_UNTIL.load(Relaxed) + 60_000 && RIG_LINES.fetch_add(1, Relaxed) < 400 {
+            let blocks: Vec<String> = (0..argc.min(6) as u64).filter_map(|i| {
+                let p = peek::<u64>(args + 8 * i)?;
+                let v = peek::<[f32; 12]>(p)?;
+                Some(format!("a{i}:{v:?}"))
+            }).collect();
+            tracing::info!(handler = format_args!("{handler:x}"), blocks = %blocks.join(" "), "shop diag: rig blocks after");
+        }
+        if camera && super::ms() < SHOP_LOG_UNTIL.load(Relaxed) + 240_000 && SHOP_LINES.fetch_add(1, Relaxed) < 40000 {
+            let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+            let at = if frame != 0 { peek::<u64>(frame).unwrap_or(0).wrapping_sub(peek::<u64>(frame + 8).unwrap_or(0)) } else { 0 };
+            let arg = |i: u64| if args != 0 && (i as u32) < argc { peek::<u64>(args + 8 * i).unwrap_or(0) } else { 0 };
+            let res = |i: u64| if ret != 0 && (i as u32) < retc { peek::<u64>(ret + 8 * i).unwrap_or(0) } else { 0 };
+            tracing::info!(obj = format_args!("{obj:x}"), handler = format_args!("{handler:x}"), at = format_args!("{at:x}"),
+                args = format_args!("{},{},{},{}", shown(arg(0)), shown(arg(1)), shown(arg(2)), shown(arg(3))),
+                code = format_args!("{:x}", if frame != 0 { peek::<u64>(frame + 8).unwrap_or(0) } else { 0 }), ret = format_args!("{},{}", shown(res(0)), shown(res(1))), "shop diag: worldshops call");
+        }
+        return;
+    }
+    if hash != MAIN { return; }
+    let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+    let at = if frame != 0 { peek::<u64>(frame).unwrap_or(0).wrapping_sub(peek::<u64>(frame + 8).unwrap_or(0)) } else { 0 };
+    let code_base = if frame != 0 { peek::<u64>(frame + 8).unwrap_or(0) } else { 0 };
+    if code_base != 0 && BASES_SAID.lock().map(|mut s| s.insert(code_base)).unwrap_or(false) {
+        tracing::info!(code = format_args!("{code_base:x}"), at = format_args!("{at:x}"), handler = format_args!("{handler:x}"), "shop diag: main script code part");
+    }
+    let arg = |i: u64| if args != 0 && (i as u32) < argc { peek::<u64>(args + 8 * i).unwrap_or(0) } else { 0 };
+    let res = |i: u64| if ret != 0 && (i as u32) < retc { peek::<u64>(ret + 8 * i).unwrap_or(0) } else { 0 };
+    let e = [handler as u64, at, argc as u64, arg(0), arg(1), arg(2), arg(3), res(0), res(1)];
+    // Armed: the main script's next zone event (group 0, 0xe175c7f3) becomes "entered" this zone.
+    if handler == 0x29C_C370 && e[3] >> 32 == 0xE175_C7F3 && e[5] > 0x10000 && e[6] >= 12 {
+        let z = ZONE_SPOOF.swap(0, Relaxed);
+        if z != 0 {
+            // SAFETY: the call's data buffer (12 bytes asked) and result slot, just written.
+            unsafe {
+                *(e[5] as *mut [u32; 3]) = [z as u32, (z >> 32) as u32, 1];
+                if ret != 0 && retc > 0 { *(ret as *mut u64) = 0; }
+            }
+            tracing::info!(zone = format_args!("{:x}", z as u32), "shop diag: main script zone event given");
+        }
+    }
+    // The main script letting go of the place we told it of: what it did before, written out.
+    if handler == 0x4A8_05D0 && e[3] as u32 as u64 == POSTED.load(Relaxed) && POSTED.load(Relaxed) != 0 {
+        POSTED.store(0, Relaxed);
+        let copy: Vec<[u64; 9]> = RING.lock().ok().and_then(|q| q.as_ref().map(|q| q.iter().copied().collect())).unwrap_or_default();
+        let mut out = String::new();
+        for e in copy.iter().chain(std::iter::once(&e)) {
+            let _ = writeln!(out, "{:x} @{:x} n{} {},{},{},{} = {},{}", e[0], e[1], e[2], shown(e[3]), shown(e[4]), shown(e[5]), shown(e[6]), shown(e[7]), shown(e[8]));
+        }
+        let _ = std::fs::write(logs().join("manual6-shopdiag-drop.txt"), out);
+        tracing::info!("shop diag: main script let our place go (written)");
+    }
+    // The main script meeting a new place (any): what it did before, written out (a few times).
+    if handler == 0x4A8_8F70 && at == 0x1D_412D && SEEN_DUMPS.fetch_add(1, Relaxed) < 4 {
+        let copy: Vec<[u64; 9]> = RING.lock().ok().and_then(|q| q.as_ref().map(|q| q.iter().copied().collect())).unwrap_or_default();
+        let mut out = String::new();
+        for e in copy.iter().chain(std::iter::once(&e)) {
+            let _ = writeln!(out, "{:x} @{:x} n{} {},{},{},{} = {},{}", e[0], e[1], e[2], shown(e[3]), shown(e[4]), shown(e[5]), shown(e[6]), shown(e[7]), shown(e[8]));
+        }
+        let n = SEEN_DUMPS.load(Relaxed);
+        let _ = std::fs::write(logs().join(format!("manual6-shopdiag-seen{n}.txt")), out);
+        tracing::info!(place = %shown(e[3]), n, "shop diag: main script met a place");
+    }
+    // The player and their car (the main script asks for them), and while told: their place is the given one.
+    if (handler == 0x450_4480 || handler == 0x450_0980) && e[7] != 0 {
+        let i = usize::from(handler == 0x450_0980);
+        WHO[i].store(e[7], Relaxed);
+        WHO_HI[i].store(e[8], Relaxed);
+    }
+    if handler == 0x3C0_9D00 && super::ms() < NEAR_UNTIL.load(Relaxed) && ret != 0 && retc >= 2
+        && (0..2).any(|i| e[3] == WHO[i].load(Relaxed) && e[4] == WHO_HI[i].load(Relaxed)) {
+        // SAFETY: the call's result slots (two asked), just written.
+        unsafe {
+            *(ret as *mut u64) = NEAR_AT.load(Relaxed);
+            *((ret + 8) as *mut u64) = NEAR_Z.load(Relaxed);
+        }
+        if NEAR_LINES.fetch_add(1, Relaxed) < 20 { tracing::info!(at = format_args!("{at:x}"), "shop diag: main script place answer changed"); }
+    }
+    // Guarded place: the engine's type-2 event for it (seen by the main script's event handler as "not valid")
+    // does not reach its state machine (it would tear the place down).
+    if handler == 0x4A8_8F70 && at == 0x2E_70F0 && ret != 0 && retc > 0 && GUARD.load(Relaxed) != 0
+        && e[3] & 0xffff_ffff == GUARD.load(Relaxed) && (e[3] >> 32) & 0xff == 2 {
+        // SAFETY: the call's result slot, just written.
+        unsafe { *(ret as *mut u64) = 0; }
+        if GUARD_LINES.fetch_add(1, Relaxed) < 5 { tracing::info!(arg = format_args!("{:x}", e[3]), "shop diag: type-2 event for our place dropped"); }
+    }
+    approach(handler, at, args, argc, &e);
+    if let Ok(mut q) = RING.lock() {
+        let q = q.get_or_insert_with(VecDeque::new);
+        if q.len() >= 8000 { q.pop_front(); }
+        q.push_back(e);
+    }
+}
+
+/// The main script's request (its arguments): worldshops' per-garage object.
+pub(crate) fn request(args: u64) {
+    let (a0, a1, a2) = (peek::<u64>(args).unwrap_or(0), peek::<u64>(args + 8).unwrap_or(0), peek::<u64>(args + 16).unwrap_or(0));
+    if a0 as u32 != WORLDSHOPS { return; }
+    OBJECT.store(a1, Relaxed);
+    // The garage's location: the last one the main script checked before asking (0x4a83660).
+    if let Some(e) = RING.lock().ok().and_then(|q| q.as_ref().and_then(|q| q.iter().rev().find(|e| e[0] == 0x4A8_3660).copied())) {
+        LOCATION.store(e[3] as u32 as u64, Relaxed);
+        tracing::info!(location = format_args!("{:x}", e[3] as u32), "shop diag: garage location");
+    }
+    tracing::info!(object = format_args!("{a1:#x}"), arg2 = format_args!("{a2:#x}"), words = %words(a1, -0x20, 0x34), "shop diag: worldshops requested with this object");
+    let n = DUMPS.fetch_add(1, Relaxed);
+    if n >= 3 { return; }
+    let copy: Vec<[u64; 9]> = RING.lock().ok().and_then(|q| q.as_ref().map(|q| q.iter().copied().collect())).unwrap_or_default();
+    let mut text = format!("object {a1:x}\n");
+    for e in copy {
+        let mark = if e[3..].contains(&a1) { "  <== object" } else { "" };
+        let _ = writeln!(text, "{:x} @{:x} n{} {},{},{},{} = {},{}{mark}", e[0], e[1], e[2], shown(e[3]), shown(e[4]), shown(e[5]), shown(e[6]), shown(e[7]), shown(e[8]));
+    }
+    let _ = std::fs::write(logs().join(format!("manual6-shopdiag-ring{n}.txt")), text);
+}
+
+/// The game's own worldshops start: its arguments, and where the game keeps them.
+pub(crate) fn init(w0: u64, w1: u64, data: u64, reference: u64) {
+    let object = OBJECT.load(Relaxed);
+    tracing::info!(
+        w0 = format_args!("{w0:#x}"), w1 = format_args!("{w1:#x}"), data = format_args!("{data:#x}"),
+        reference = format_args!("{reference:#x}"), object = format_args!("{object:#x}"),
+        into = format_args!("{:#x}", reference.wrapping_sub(object)),
+        around = %words(reference, -0x40, 0x20), "shop diag: worldshops started by the game"
+    );
+    // The memory scan was done (the object is made on approach, not kept): not again.
+    if SCANS.fetch_add(1, Relaxed) < 100 { return; }
+    let n = SCANS.load(Relaxed);
+    let mut head = format!("w0 {w0:x} w1 {w1:x} data {data:x} reference {reference:x} object {object:x} base {:x}\n", super::base());
+    let _ = writeln!(head, "object words: {}", words(object, -0x20, 0x40));
+    let _ = writeln!(head, "reference words: {}", words(reference, -0x40, 0x20));
+    // The object's pointer fields, one level down.
+    for i in 0..0x30u64 {
+        let v = peek::<u64>(object + 8 * i).unwrap_or(0);
+        if v > 0x1_0000 && v < 0x7fff_0000_0000 && v & 7 == 0 && peek::<u64>(v).is_some() {
+            let _ = writeln!(head, "object +{:x} -> {v:x}: {}", 8 * i, words(v, -0x10, 0x14));
+        }
+    }
+    let values = vec![object, reference];
+    std::thread::spawn(move || {
+        let text = scan(&values, head);
+        let _ = std::fs::write(logs().join(format!("manual6-shopdiag-scan{n}.txt")), text);
+        tracing::info!(n, "shop diag: memory scanned");
+    });
+}
+
+/// Every writable place in memory holding one of `values` (8-aligned), with what is around it.
+fn scan(values: &[u64], mut out: String) -> String {
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let started = std::time::Instant::now();
+    let mut buf = vec![0u8; 1 << 20];
+    let own = (buf.as_ptr() as u64, buf.len() as u64);
+    let (mut at, mut hits, mut bytes) = (0x1_0000u64, 0usize, 0u64);
+    while at < 0x7fff_ffff_0000 && hits < 400 {
+        // SAFETY: a query about our own address space into a zeroed struct of its type.
+        let mut m: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { VirtualQuery(at as *const _, &mut m, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 { break; }
+        let (base, size) = (m.BaseAddress as u64, m.RegionSize as u64);
+        if size == 0 { break; }
+        at = base + size;
+        // Committed, not a guard page, writable (read-write, write-copy, and their execute forms).
+        if m.State != 0x1000 || m.Protect & 0x100 != 0 || m.Protect & 0xCC == 0 { continue; }
+        let mut off = 0;
+        while off < size {
+            let n = (size - off).min(buf.len() as u64) as usize;
+            let mut got = 0usize;
+            // SAFETY: into our own buffer, at most its size; a failed read is skipped.
+            let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), (base + off) as *const _, buf.as_mut_ptr().cast(), n, &mut got) };
+            if ok != 0 {
+                bytes += got as u64;
+                for (i, w) in buf[..got].chunks_exact(8).enumerate() {
+                    let v = u64::from_le_bytes(w.try_into().unwrap_or_default());
+                    let Some(which) = values.iter().position(|x| *x == v) else { continue };
+                    let place = base + off + 8 * i as u64;
+                    if place >= own.0 && place < own.0 + own.1 { continue; }
+                    hits += 1;
+                    let kind = match m.Type { 0x100_0000 => "image", 0x4_0000 => "mapped", _ => "private" };
+                    let _ = writeln!(out, "hit {} at {place:x} ({kind} region {base:x}+{size:x} alloc {:x} prot {:x}): {}",
+                        ["object", "reference"][which], m.AllocationBase as u64, m.Protect, words(place, -0x40, 0x10));
+                }
+            }
+            off += n as u64;
+        }
+    }
+    let _ = writeln!(out, "scanned {} MB in {:?}, {hits} hits", bytes >> 20, started.elapsed());
+    out
+}
+
+fn car_distance(spot: [f32; 3]) -> f32 {
+    let car: [f32; 3] = core::array::from_fn(|i| f32::from_bits(CAR_AT[i].load(Relaxed) as u32));
+    if car[0] == 0.0 { return -1.0; }
+    ((car[0] - spot[0]).powi(2) + (car[1] - spot[1]).powi(2)).sqrt()
+}
+
+/// Our copy given the garage: how far the car is.
+pub(crate) fn given(spot: [f32; 3]) {
+    SHOP_LOG_UNTIL.store(super::ms() + 30_000, Relaxed);
+    CALLS_UNTIL.store(super::ms() + 15_000, Relaxed);
+    if let Ok(mut b) = CALLS.lock() { *b = Some(Burst { t0: 0, last: 0, n: 0, items: 0, first: String::new(), item: String::new(), sites: Vec::new() }); }
+    let _ = std::fs::remove_file(logs().join("manual6-shopdiag-trace.txt"));
+    tracing::info!(distance = car_distance(spot), "shop diag: garage given at this distance");
+}
+
+/// A worldshops state machine's state written.
+pub(crate) fn state(ours: bool, tid: u32, target: u64, old: u8, value: u8) {
+    tracing::info!(ours, tid, machine = format_args!("{target:#x}"), old, value, "shop diag: state");
+    if ours && super::ms() < CALLS_UNTIL.load(Relaxed) { trace_out(target, old, value); }
+}
+
+/// The garage's location number (as the location natives take it, low 32 bits), once a visit showed it.
+static LOCATION: AtomicU64 = AtomicU64::new(0);
+static EVENT_LINES: AtomicU64 = AtomicU64::new(0);
+static LOCATION_LINES: AtomicU64 = AtomicU64::new(0);
+static DISTANCE_AT: AtomicU64 = AtomicU64::new(0);
+static NEAR: AtomicU64 = AtomicU64::new(0);
+
+/// On the way to the garage (after a first visit): the main script's events with their data, its calls
+/// about the garage's location, and every 2 s how far the car is.
+fn approach(handler: u32, at: u64, args: u64, argc: u32, e: &[u64; 9]) {
+    let location = LOCATION.load(Relaxed);
+    let now = super::ms();
+    if now.saturating_sub(DISTANCE_AT.load(Relaxed)) >= 1000 {
+        DISTANCE_AT.store(now, Relaxed);
+        let s = super::shop::spot_now();
+        if let (Some(car), true) = (super::shop::car_now(), s[0] != 0.0) {
+            let d = ((car[0] - s[0]).powi(2) + (car[1] - s[1]).powi(2)).sqrt();
+            NEAR.store(u64::from(d < 800.0), Relaxed);
+            tracing::info!(distance = d, x = car[0], y = car[1], "shop diag: car from the garage");
+        }
+    }
+    // Only near the garage (the saved one): the main script reads many events everywhere.
+    if NEAR.load(Relaxed) == 0 && TRACE.load(Relaxed) == 0 { return; }
+    if handler == 0x29C_C370 && argc >= 4 {
+        if EVENT_LINES.fetch_add(1, Relaxed) >= 40_000 { return; }
+        let size = e[6].min(0x40);
+        let data = if e[5] > 0x10000 {
+            (0..size.div_ceil(8)).map(|i| format!("{:016x}", peek::<u64>(e[5] + 8 * i).unwrap_or(0))).collect::<Vec<_>>().join(" ")
+        } else { String::new() };
+        tracing::info!(at = format_args!("{at:x}"), event = format_args!("{:x}", e[3] >> 32), index = e[4] as u32, size = e[6], found = e[7], data = %data, "shop diag: main script event");
+        return;
+    }
+    let _ = args;
+    // The location natives (0x4a8...: any location, the number changes each game), and its own.
+    let ours = (0x4A8_0000..0x4AA_0000).contains(&handler) || location != 0 && (0..4).any(|i| (i as u32) < argc && e[3 + i] as u32 as u64 == location);
+    if ours && LOCATION_LINES.fetch_add(1, Relaxed) < 40_000 {
+        tracing::info!(handler = format_args!("{handler:x}"), at = format_args!("{at:x}"),
+            args = format_args!("{},{},{},{}", shown(e[3]), shown(e[4]), shown(e[5]), shown(e[6])),
+            ret = format_args!("{},{}", shown(e[7]), shown(e[8])), code = format_args!("{:x}", peek::<u64>(peek::<u64>(running().2 + 0x48).unwrap_or(0) + 8).unwrap_or(0)), "shop diag: garage location call");
+    }
+}
+
+/// A location's guid as the game reads it (an aligned 16-byte load).
+#[repr(C, align(16))]
+struct Guid([u8; 16]);
+static PIN_LOOKED: AtomicU64 = AtomicU64::new(0);
+/// The location natives' lock, its take and give, and "keep this location" (guid, on / off): what a
+/// location's state 2 does (0x173cde0).
+const LOCATION_LOCK: u64 = 0xAAD_44E0;
+const LOCK: u64 = 0x4B40;
+const LOCK_HEAD: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
+const UNLOCK: u64 = 0x4D9_DAB0;
+const UNLOCK_HEAD: [u8; 8] = [0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a];
+const KEEP: u64 = 0x5CE_D5E0;
+const KEEP_HEAD: [u8; 8] = [0x56, 0x53, 0x48, 0x83, 0xec, 0x58, 0xc5, 0xf8];
+
+/// On the main script's turn: `logs\manual6-pin.txt` ("<guid as 32 hex digits, as in memory> <1 keep | 0 let go>")
+/// asks the game to keep that location (taken once, the file removed).
+pub(crate) fn main_turn() {
+    let now = super::ms();
+    if now.saturating_sub(PIN_LOOKED.load(Relaxed)) < 1000 { return; }
+    PIN_LOOKED.store(now, Relaxed);
+    // Once: where the main script's code is (read from outside, by the tools).
+    if MAIN_CODE_SAID.swap(1, Relaxed) == 0 {
+        let (_, _, obj) = running();
+        let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
+        let code = if frame != 0 { peek::<u64>(frame + 8).unwrap_or(0) } else { 0 };
+        tracing::info!(code = format_args!("{code:x}"), obj = format_args!("{obj:x}"), "shop diag: main script code");
+        if code == 0 { MAIN_CODE_SAID.store(0, Relaxed); }
+    }
+    let file = logs().join("manual6-pin.txt");
+    let Ok(text) = std::fs::read_to_string(&file) else { return };
+    let _ = std::fs::remove_file(&file);
+    if text.trim_start().starts_with("call") { return call_native(&text); }
+    if text.trim_start().starts_with("post") { return post_created(&text); }
+    if text.trim_start().starts_with("volume") { return make_volume(&text); }
+    if let Some(v) = text.trim().strip_prefix("seat ") { SEAT.store(u64::from(v.trim() == "1"), Relaxed); tracing::info!(on = v.trim(), "shop diag: seat"); return; }
+    if text.trim_start().starts_with("shoplog") {
+        SHOP_LINES.store(0, Relaxed);
+        SHOP_LOG_UNTIL.store(now + 40_000, Relaxed);
+        tracing::info!("shop diag: worldshops calls logged again");
+        return;
+    }
+    if let Some(rest) = text.trim_start().strip_prefix("guard") {
+        let h = u64::from_str_radix(rest.trim(), 16).unwrap_or(0);
+        GUARD.store(h, Relaxed);
+        tracing::info!(handle = format_args!("{h:x}"), "shop diag: place guarded from type-2 events");
+        return;
+    }
+    if let Some(rest) = text.trim_start().strip_prefix("near") {
+        let v: Vec<f32> = rest.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+        if v.len() >= 4 {
+            NEAR_AT.store(u64::from(v[1].to_bits()) | u64::from(v[2].to_bits()) << 32, Relaxed);
+            NEAR_Z.store(u64::from(v[3].to_bits()), Relaxed);
+            NEAR_UNTIL.store(now + (v[0] * 1000.0) as u64, Relaxed);
+            tracing::info!(secs = v[0], x = v[1], y = v[2], z = v[3], "shop diag: main script told the player is there");
+        }
+        return;
+    }
+    if text.trim_start().starts_with("ring") {
+        let copy: Vec<[u64; 9]> = RING.lock().ok().and_then(|q| q.as_ref().map(|q| q.iter().copied().collect())).unwrap_or_default();
+        let mut out = String::new();
+        for e in copy {
+            let _ = writeln!(out, "{:x} @{:x} n{} {},{},{},{} = {},{}", e[0], e[1], e[2], shown(e[3]), shown(e[4]), shown(e[5]), shown(e[6]), shown(e[7]), shown(e[8]));
+        }
+        let _ = std::fs::write(logs().join("manual6-shopdiag-ringnow.txt"), out);
+        tracing::info!("shop diag: ring written");
+        return;
+    }
+    if let Some(v) = text.trim_start().strip_prefix("trace") {
+        TRACE.store(u64::from(v.trim() != "0"), Relaxed);
+        tracing::info!(on = v.trim() != "0", "shop diag: trace");
+        return;
+    }
+    if let Some(rest) = text.trim_start().strip_prefix("zone") {
+        let v: Vec<u32> = rest.split_whitespace().filter_map(|w| u32::from_str_radix(w, 16).ok()).collect();
+        if v.len() >= 2 {
+            ZONE_SPOOF.store(v[0] as u64 | (v[1] as u64) << 32, Relaxed);
+            tracing::info!(zone = format_args!("{:x}", v[0]), second = format_args!("{:x}", v[1]), "shop diag: main script zone event armed");
+        }
+        return;
+    }
+    let mut words = text.split_whitespace();
+    let hex = words.next().unwrap_or("");
+    let keep = words.next().map_or(1u32, |w| u32::from(w != "0"));
+    let mut guid = Guid([0; 16]);
+    if hex.len() != 32 || (0..16).any(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map(|b| guid.0[i] = b).is_err()) {
+        tracing::warn!(text = %text.trim(), "shop diag: pin file not understood");
+        return;
+    }
+    let b = super::base();
+    let head = |at: u64, want: &[u8; 8]| peek::<[u8; 8]>(b + at).as_ref() == Some(want);
+    if b == 0 || !head(LOCK, &LOCK_HEAD) || !head(UNLOCK, &UNLOCK_HEAD) || !head(KEEP, &KEEP_HEAD) {
+        tracing::warn!("shop diag: pin code not as expected: nothing done");
+        return;
+    }
+    // SAFETY: the game's own functions, their first bytes checked, called as the location natives do, on
+    // the main script's turn (its context in place), with the natives' lock held.
+    unsafe {
+        let lock: extern "C" fn(u64) = std::mem::transmute((b + LOCK) as usize);
+        let unlock: extern "C" fn(u64) = std::mem::transmute((b + UNLOCK) as usize);
+        let keep_fn: extern "C" fn(*const Guid, u32) = std::mem::transmute((b + KEEP) as usize);
+        lock(b + LOCATION_LOCK);
+        keep_fn(&guid, keep);
+        unlock(b + LOCATION_LOCK);
+    }
+    tracing::info!(guid = hex, keep, "shop diag: location keep asked");
+}
+
+/// A native context as the handlers read it.
+#[repr(C)]
+struct Native {
+    args: *mut u64,
+    ret: *mut u64,
+    argc: i32,
+    _rest: [u8; 0x2c],
+}
+
+/// `call <handler RVA> <args in hex...>`: one of the location natives (0x4a80000..0x4ab0000), on the main
+/// script's turn; its results are logged.
+fn call_native(text: &str) {
+    let mut words = text.split_whitespace().skip(1);
+    let rva = words.next().and_then(|w| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+    // "out": a slot of ours the native writes into (logged after).
+    let mut out = [0u64; 4];
+    let out_at = out.as_mut_ptr() as u64;
+    let mut args: Vec<u64> = words.filter_map(|w| if w == "out" { Some(out_at) } else { u64::from_str_radix(w.trim_start_matches("0x"), 16).ok() }).collect();
+    let b = super::base();
+    if b == 0 || !(0x4A8_0000..0x4AB_0000).contains(&rva) || peek::<[u8; 2]>(b + rva) != Some([0x56, 0x48]) && peek::<[u8; 2]>(b + rva) != Some([0x56, 0x57]) {
+        tracing::warn!(text = %text.trim(), "shop diag: call refused");
+        return;
+    }
+    args.resize(8, 0);
+    let mut ret = [0u64; 4];
+    let argc = text.split_whitespace().count().saturating_sub(2) as i32;
+    let mut ctx = Native { args: args.as_mut_ptr(), ret: ret.as_mut_ptr(), argc, _rest: [0; 0x2c] };
+    // SAFETY: a native handler of the game's (its first bytes checked), with a context laid out as the
+    // interpreter's, on the main script's turn.
+    unsafe {
+        let f: extern "C" fn(*mut Native) = std::mem::transmute((b + rva) as usize);
+        f(&mut ctx);
+    }
+    tracing::info!(text = %text.trim(), ret = format_args!("{:x},{:x}", ret[0], ret[1]), out = format_args!("{:x}", out[0]), "shop diag: native called");
+}
+static ZONE_SPOOF: AtomicU64 = AtomicU64::new(0);
+static TRACE: AtomicU64 = AtomicU64::new(0);
+static SEEN_DUMPS: AtomicU64 = AtomicU64::new(0);
+
+/// What the location manager sends the scripts after it makes a place (0x2b2cf6d..0x2b2cfc7): the place's
+/// guid, the maker's answer and the place's handle, posted to the local player's events.
+#[repr(C, align(16))]
+struct Created { guid: [u64; 2], answer: u32, handle: u32 }
+const POST: u64 = 0x1FC_5C10;
+const POST_HEAD: [u8; 8] = [0x55, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81];
+const PLAYER_INFO: u64 = 0x4F6_1F30;
+const PLAYER_INFO_HEAD: [u8; 8] = [0x56, 0x48, 0x83, 0xec, 0x20, 0x85, 0xc9, 0x75];
+const SCOPE_IN: u64 = 0x64_4B10;
+const SCOPE_IN_HEAD: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
+const SCOPE_OUT: u64 = 0x64_4920;
+const SCOPE_OUT_HEAD: [u8; 8] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
+const POST_SCOPE: u64 = 0xA92_2DBC;
+const POST_TYPE: u64 = 0xA92_2DB8;
+const POST_PLAYER: u64 = 0xA92_2DC0;
+
+/// `post <guid lo> <guid hi> <handle>` (hex): tell the scripts that place was made, as the location manager does.
+fn post_created(text: &str) {
+    let v: Vec<u64> = text.split_whitespace().skip(1).filter_map(|w| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok()).collect();
+    let b = super::base();
+    let heads = [(POST, POST_HEAD), (PLAYER_INFO, PLAYER_INFO_HEAD), (SCOPE_IN, SCOPE_IN_HEAD), (SCOPE_OUT, SCOPE_OUT_HEAD)];
+    if b == 0 || v.len() < 3 || heads.iter().any(|&(at, head)| peek::<[u8; 8]>(b + at) != Some(head)) {
+        tracing::warn!(text = %text.trim(), "shop diag: post refused");
+        return;
+    }
+    let (scope, kind, player) = (peek::<u32>(b + POST_SCOPE).unwrap_or(0), peek::<u32>(b + POST_TYPE).unwrap_or(0), peek::<u32>(b + POST_PLAYER).unwrap_or(0));
+    let data = Created { guid: [v[0], v[1]], answer: 8, handle: v[2] as u32 };
+    POSTED.store(v[2] & 0xffff_ffff, Relaxed);
+    #[repr(C, align(16))]
+    struct Room([u8; 0x100]);
+    let mut keep = Room([0; 0x100]);
+    let mut callback = Room([0; 0x100]);
+    // SAFETY: the game's own calls (heads checked) in the order the location manager makes them, on the game
+    // thread (the main script's turn), with zeroed rooms larger than the game's.
+    let info = unsafe {
+        let scope_in: extern "C" fn(*mut Room, u32) = std::mem::transmute((b + SCOPE_IN) as usize);
+        let scope_out: extern "C" fn(*mut Room) = std::mem::transmute((b + SCOPE_OUT) as usize);
+        let player_info: extern "C" fn(u32) -> u64 = std::mem::transmute((b + PLAYER_INFO) as usize);
+        let post: extern "C" fn(u64, u32, *mut Room, *const Created) = std::mem::transmute((b + POST) as usize);
+        scope_in(&mut keep, scope);
+        let info = player_info(player);
+        if info != 0 { post(info, kind, &mut callback, &data); }
+        scope_out(&mut keep);
+        info
+    };
+    tracing::info!(text = %text.trim(), kind = format_args!("{kind:x}"), player, scope, info = format_args!("{info:x}"), "shop diag: place made, told");
+}
+static NEAR_AT: AtomicU64 = AtomicU64::new(0);
+static NEAR_Z: AtomicU64 = AtomicU64::new(0);
+static NEAR_UNTIL: AtomicU64 = AtomicU64::new(0);
+static NEAR_LINES: AtomicU64 = AtomicU64::new(0);
+static WHO: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static WHO_HI: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static POSTED: AtomicU64 = AtomicU64::new(0);
+static MAIN_CODE_SAID: AtomicU64 = AtomicU64::new(0);
+static BASES_SAID: Mutex<std::collections::BTreeSet<u64>> = Mutex::new(std::collections::BTreeSet::new());
+static GUARD: AtomicU64 = AtomicU64::new(0);
+static GUARD_LINES: AtomicU64 = AtomicU64::new(0);
+static SHOP_LOG_UNTIL: AtomicU64 = AtomicU64::new(0);
+static SHOP_LINES: AtomicU64 = AtomicU64::new(0);
+
+/// A script's shape argument for "make a volume" (0x3c18bb0): its type's description (the shape kind at
+/// +0x18), then the data, 16-byte aligned: a sphere is its centre and radius.
+#[repr(C, align(16))]
+struct Sphere { _pad: u64, kind: u64, centre: [f32; 4], radius: f32, _rest: [f32; 7] }
+#[repr(C, align(16))]
+struct Kind([u32; 16]);
+const MAKE_VOLUME: u64 = 0x3C1_8BB0;
+const MAKE_VOLUME_HEAD: [u8; 8] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79];
+const SPHERE: u32 = 0xD6B1_6E1E;
+
+/// `volume <hash> <radius>`: a sphere volume named <hash> around the car, as a script would make it.
+fn make_volume(text: &str) {
+    let v: Vec<&str> = text.split_whitespace().skip(1).collect();
+    let hash = v.first().and_then(|w| u32::from_str_radix(w, 16).ok()).unwrap_or(0);
+    let radius: f32 = v.get(1).and_then(|w| w.parse().ok()).unwrap_or(30.0);
+    let b = super::base();
+    let car = super::shop::car_now();
+    let (Some(car), true, true) = (car, b != 0, hash != 0) else {
+        tracing::warn!(text = %text.trim(), "shop diag: volume refused (no car or hash)");
+        return;
+    };
+    if peek::<[u8; 8]>(b + MAKE_VOLUME) != Some(MAKE_VOLUME_HEAD) {
+        tracing::warn!("shop diag: volume refused (code not as expected)");
+        return;
+    }
+    // Kept for the game: the volume's shape is built from these (copied), the kind is read once.
+    let kind: &'static mut Kind = Box::leak(Box::new(Kind([0; 16])));
+    kind.0[6] = SPHERE;
+    let shape: &'static mut Sphere = Box::leak(Box::new(Sphere { _pad: 0, kind: kind as *mut Kind as u64, centre: [car[0], car[1], car[2], 0.0], radius, _rest: [0.0; 7] }));
+    let mut args = [u64::from(hash), &mut shape.kind as *mut u64 as u64, 0, 0];
+    let mut ret = [0u64; 2];
+    let mut ctx = Native { args: args.as_mut_ptr(), ret: ret.as_mut_ptr(), argc: 2, _rest: [0; 0x2c] };
+    // SAFETY: the game's native (first bytes checked), with a context as the interpreter's, on the game thread.
+    unsafe {
+        let f: extern "C" fn(*mut Native) = std::mem::transmute((b + MAKE_VOLUME) as usize);
+        f(&mut ctx);
+    }
+    if let Some(id) = v.get(2).and_then(|w| u32::from_str_radix(w, 16).ok()) { give_id(b, hash, id); }
+    tracing::info!(hash = format_args!("{hash:x}"), radius, x = car[0], y = car[1], z = car[2], ret = format_args!("{:x}", ret[0]), "shop diag: volume made");
+}
+
+const VOLUME_BY_NAME: u64 = 0x4F1_F810;
+const VOLUME_BY_NAME_HEAD: [u8; 8] = [0x85, 0xc9, 0x0f, 0x84, 0xa5, 0x00, 0x00, 0x00];
+const VOLUME_IDS_CAP: u64 = 0xAB5_D238;
+const VOLUME_IDS: u64 = 0xAB5_D240;
+
+/// The streamed volumes have a number other than their name: the volume named `hash` gets number `id`
+/// (its +0x10), and the numbers' table's entry for `id` (made by a volume named `id`) points at it.
+fn give_id(b: u64, hash: u32, id: u32) {
+    if peek::<[u8; 8]>(b + VOLUME_BY_NAME) != Some(VOLUME_BY_NAME_HEAD) {
+        tracing::warn!("shop diag: volume id refused (code not as expected)");
+        return;
+    }
+    // SAFETY: the game's lookup by name (first bytes checked), on the game thread.
+    let obj = unsafe {
+        let f: extern "C" fn(u32) -> u64 = std::mem::transmute((b + VOLUME_BY_NAME) as usize);
+        f(hash)
+    };
+    let cap = peek::<u32>(b + VOLUME_IDS_CAP).unwrap_or(0) as u64;
+    let table = peek::<u64>(b + VOLUME_IDS).unwrap_or(0);
+    if obj == 0 || cap == 0 || table == 0 { tracing::warn!("shop diag: volume id: not found"); return; }
+    let mut i = u64::from(id) & (cap - 1);
+    for _ in 0..cap {
+        let key = peek::<u32>(table + 16 * i).unwrap_or(0);
+        if key == 0 { break; }
+        if key == id {
+            // SAFETY: the volume object's number and the numbers' table entry, both the game's, just found.
+            unsafe {
+                *((obj + 0x10) as *mut u32) = id;
+                *((table + 16 * i + 8) as *mut u64) = obj;
+            }
+            tracing::info!(hash = format_args!("{hash:x}"), id = format_args!("{id:x}"), "shop diag: volume given its number");
+            return;
+        }
+        i = (i + 1) & (cap - 1);
+    }
+    tracing::warn!("shop diag: volume id: number not in the table");
+}
+static SEAT: AtomicU64 = AtomicU64::new(0);
+static SEAT_LINES: AtomicU64 = AtomicU64::new(0);
+static RIG_LINES: AtomicU64 = AtomicU64::new(0);
