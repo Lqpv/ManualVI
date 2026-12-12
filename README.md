@@ -77,9 +77,8 @@
 - السجل في `Larp\logs\manual6.log` (في VODKA: مجلد `logs` اللي جنب `vodka.exe`).
 - أول ما تشتغل اللعبة يشيّك المود على آخر إصدار في GitHub، وإذا فيه تحديث يطلع تنبيه فوق الشاشة (التحديث نفسه من
   `ManualVI.exe`). `MANUAL6_UPDATE_CHECK=0` يطفّي الفحص.
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/F1U82CAC7N)
 ### الرخصة
-
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/F1U82CAC7N)
 كل الحقوق محفوظة © 2026 Lqpv (شوف ملف `LICENSE`). مسموح تنزّل الإصدارات الرسمية من هنا وتستخدمها مجاناً لنفسك.
 ممنوع تعيد نشره أو ترفعه في مكان ثاني أو تبيعه أو تنشر نسخة معدّلة منه بدون إذن.
 
