@@ -252,7 +252,8 @@ unsafe extern "system" fn get_state(slot: u32, state: *mut XINPUT_STATE) -> u32 
     #[cfg(feature = "shop-diag")]
     if slot == 0 && !state.is_null() {
         let held = manual_gearbox::shop_diag::press();
-        if held != 0 {
+        let (lt, rt) = manual_gearbox::shop_diag::press_triggers();
+        if held != 0 || lt != 0 || rt != 0 {
             // SAFETY: larp's own state block.
             unsafe {
                 if result != 0 {
@@ -260,7 +261,9 @@ unsafe extern "system" fn get_state(slot: u32, state: *mut XINPUT_STATE) -> u32 
                     result = 0;
                 }
                 (*state).Gamepad.wButtons |= held;
-                (*state).dwPacketNumber = (*state).dwPacketNumber.wrapping_add(u32::from(held));
+                (*state).Gamepad.bLeftTrigger = (*state).Gamepad.bLeftTrigger.max(lt);
+                (*state).Gamepad.bRightTrigger = (*state).Gamepad.bRightTrigger.max(rt);
+                (*state).dwPacketNumber = (*state).dwPacketNumber.wrapping_add(u32::from(held) + u32::from(lt) + u32::from(rt));
             }
         }
     }
@@ -527,6 +530,19 @@ mod sony {
         }
         if !SEEN.swap(true, Relaxed) {
             tracing::info!(dualsense, bluetooth, report = id, "manual6: PlayStation pad reports seen");
+        }
+        // Test builds: buttons and triggers pressed from a file, on this pad too.
+        #[cfg(feature = "shop-diag")]
+        {
+            let held = manual_gearbox::shop_diag::press();
+            let (lt, rt) = manual_gearbox::shop_diag::press_triggers();
+            for (x, byte, mask) in [(0x1000u16, 0, 0x20u8), (0x2000, 0, 0x40), (0x4000, 0, 0x10), (0x8000, 0, 0x80), (0x0010, 1, 0x20), (0x0100, 1, 0x01), (0x0200, 1, 0x02)] {
+                if held & x != 0 {
+                    report[buttons + byte] |= mask;
+                }
+            }
+            report[triggers] = report[triggers].max(lt);
+            report[triggers + 1] = report[triggers + 1].max(rt);
         }
         let mut bits = BUTTONS
             .iter()

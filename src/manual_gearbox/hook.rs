@@ -70,6 +70,17 @@ pub unsafe fn saved_xmm_f32(regs: *const Regs, n: usize) -> f32 {
     unsafe { (at as *const f32).read_unaligned() }
 }
 
+/// Changes the low float of xmm`n` (0 to 5) the hooked code gets back from the trampoline.
+///
+/// # Safety
+/// As [`saved_xmm_f32`]; the hooked code must be able to take the new value there.
+pub unsafe fn set_saved_xmm_f32(regs: *mut Regs, n: usize, value: f32) {
+    assert!(n < SAVED_XMM, "the trampoline keeps xmm0-5");
+    let at = regs as usize - XMM_BELOW_REGS + 16 * n;
+    // SAFETY: the caller's promise: the trampoline's frame under `regs`.
+    unsafe { (at as *mut f32).write_unaligned(value) }
+}
+
 // ---- A little machine code ------------------------------------------------------------------------------
 /// Code with 64-bit constants placed after it and reached `rip`-relative.
 #[derive(Default)]

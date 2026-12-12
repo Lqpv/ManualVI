@@ -783,6 +783,8 @@ static RIG_LINES: AtomicU64 = AtomicU64::new(0);
 static PRESS_LOOKED: AtomicU64 = AtomicU64::new(0);
 static PRESS_UNTIL: AtomicU64 = AtomicU64::new(0);
 static PRESS_BITS: AtomicU64 = AtomicU64::new(0);
+/// The triggers held with them (LT in the low byte, RT in the next).
+static PRESS_TRIGGERS: AtomicU64 = AtomicU64::new(0);
 
 /// `logs\manual6-press.txt` ("<XInput button mask, hex> <ms>"): those buttons read as held for that long
 /// (taken once, the file removed). The mask to add to the pad's buttons now.
@@ -796,12 +798,26 @@ pub(crate) fn press() -> u16 {
             let mut w = text.split_whitespace();
             let bits = w.next().and_then(|v| u16::from_str_radix(v, 16).ok()).unwrap_or(0);
             let for_ms: u64 = w.next().and_then(|v| v.parse().ok()).unwrap_or(150);
+            // Then, if given: LT and RT, 0 to 255.
+            let lt: u64 = w.next().and_then(|v| v.parse().ok()).unwrap_or(0).min(255);
+            let rt: u64 = w.next().and_then(|v| v.parse().ok()).unwrap_or(0).min(255);
+            PRESS_TRIGGERS.store(lt | rt << 8, Relaxed);
             PRESS_BITS.store(u64::from(bits), Relaxed);
             PRESS_UNTIL.store(now + for_ms.min(10_000), Relaxed);
             tracing::info!(bits = format_args!("{bits:x}"), for_ms, "shop diag: buttons pressed by file");
         }
     }
     if now < PRESS_UNTIL.load(Relaxed) { PRESS_BITS.load(Relaxed) as u16 } else { 0 }
+}
+
+/// The triggers of the press file while it lasts: (LT, RT), 0 to 255.
+pub(crate) fn press_triggers() -> (u8, u8) {
+    if super::ms() < PRESS_UNTIL.load(Relaxed) {
+        let t = PRESS_TRIGGERS.load(Relaxed);
+        (t as u8, (t >> 8) as u8)
+    } else {
+        (0, 0)
+    }
 }
 
 static STAGE_UNTIL: AtomicU64 = AtomicU64::new(0);

@@ -61,6 +61,8 @@ pub(crate) mod shop;
 pub(crate) mod kits;
 #[cfg(feature = "shop-diag")]
 pub(crate) mod shop_diag;
+#[cfg(feature = "shop-diag")]
+pub(crate) mod torque_diag;
 #[cfg(feature = "garage-test")]
 pub(crate) mod garage;
 use hook::Regs;
@@ -739,6 +741,9 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
         // SAFETY: as above.
         unsafe { wr(saved_gb, CLUTCH_SHARE, share) };
     }
+    #[cfg(feature = "shop-diag")]
+    // SAFETY: the gearbox the title is about to update.
+    let own_state: i32 = unsafe { rd(gb, DRIVE_STATE) };
     // SAFETY: the update's float arguments as the thunk saved them; the fifth
     // argument on the caller's stack, above the return address (`ret` is that slot).
     let (throttle, idle, redline, revs_now) = unsafe {
@@ -783,6 +788,12 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
     if player && b.sane() {
         let gear = if b.engaged < b.first { 0 } else { b.engaged - b.first + 1 };
         SHOWN_GEAR.store(gear, Relaxed);
+        // While our clutch slips, the revs we hold the engine at: the game's steps between two updates move
+        // the engine itself off them.
+        let revs_now = match f32::from_bits(SLIP_REVS.load(Relaxed)) {
+            r if r > 0.0 && SLIP_GB.load(Relaxed) == gb => r,
+            _ => revs_now,
+        };
         let share = if redline > 0.0 { (revs_now / redline).clamp(0.0, 1.5) } else { 0.0 };
         SHOWN_REVS.store(share.to_bits(), Relaxed);
         SHOWN_RPM.store((revs_now * 9.549_297).max(0.0) as u32, Relaxed);
@@ -868,7 +879,9 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
         }
         SHOWN_SPEED.store(speed.min(999.0).to_bits(), Relaxed);
     }
-    let against = player && *RT_THROTTLE && drive < -AGAINST && b.engaged >= b.first && triggers[1] > 0.05 && triggers[0] < 0.05;
+    // The handbrake holds the driven wheels and the game shuts the throttle with it: no drive against it.
+    let handbrake = f32::from_bits(HANDBRAKE.load(Relaxed)) > 0.01;
+    let against = player && *RT_THROTTLE && drive < -AGAINST && b.engaged >= b.first && triggers[1] > 0.05 && triggers[0] < 0.05 && !handbrake;
     if against {
         FIXED_AT.store(now, Relaxed);
     }
@@ -878,16 +891,56 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
     // weak engine in a tall gear bogs down as it should.
     // Only the player's car: other cars' updates must not touch the player's clutch.
     if from_drive && player && PLAYER.load(Relaxed) == gb {
-        let forward = player && *RT_THROTTLE && b.engaged >= b.first && triggers[0] < 0.05 && triggers[1] > 0.05 && redline > 0.0;
+        let forward = player && *RT_THROTTLE && b.engaged >= b.first && triggers[0] < 0.05 && triggers[1] > 0.05 && redline > 0.0 && !handbrake;
         // Where the slipping clutch holds the engine: from idle at a touch of RT to `HOLD` of its top at full RT.
         let top = HOLD * redline;
         let hold = if idle > 0.0 && idle < top { idle + (top - idle) * triggers[1].min(1.0) } else { top };
-        let keep = forward && SLIP_GB.load(Relaxed) == gb && drive < CATCH_UP * hold;
-        SLIP_GB.store(if against || keep { gb } else { 0 }, Relaxed);
+        let was = SLIP_GB.load(Relaxed) == gb;
+        let was_hard = was && SLIP_HARD.load(Relaxed);
+        // Sliding backwards with RT held in a forward gear, the driven wheels turning backwards (the clutch or
+        // the handbrake let go while the car still travels backwards): the clutch slips in earnest
+        // ([`SLIP_HARD`]), as one let out does. The engine comes down from where it was ([`slip_revs`]) and the
+        // wheels get its torque and what it gives up on the way ([`clutch_torque`]), until they turn as fast as
+        // it does ([`clutch_caught`]) or it is down at idle with them no longer turning backwards. From there
+        // the game's own drivetrain, engine and wheels as one: an engine strong enough for the gear keeps them
+        // spinning and revs up with them, a weaker one is pulled down by the tyres. Nothing holds its revs up.
+        // (The user, 2026-12-12: natural, each car by its engine, even where the torque falls.)
+        let speeds = tc::driven_speeds(rsi);
+        let back_slide = speeds.is_some_and(|(_, road)| road < -BACK_SLIDE);
+        let count = f32::from_bits(SLIP_REVS.load(Relaxed));
+        let start_hard = forward && against && back_slide;
+        let stay_hard =
+            forward && was_hard && !clutch_caught(drive, count, hold) && (against || count > idle.max(0.0) + CAUGHT_UP * hold);
+        let hard = start_hard || stay_hard;
+        let keep = forward && was && !was_hard && drive < CATCH_UP * hold;
+        SLIP_GB.store(if hard || against || keep { gb } else { 0 }, Relaxed);
+        SLIP_HARD.store(hard, Relaxed);
+        if !hard {
+            SLIP_REVS.store(0, Relaxed);
+            SLIP_RATE.store(0, Relaxed);
+        }
         MAY_SLIP_GB.store(if forward { gb } else { 0 }, Relaxed);
         HOLD_REVS.store(hold.to_bits(), Relaxed);
+        IDLE_REVS.store(idle.to_bits(), Relaxed);
+        DRIVE_NOW.store(drive.to_bits(), Relaxed);
     }
     let turned = player && PLAYER.load(Relaxed) == gb && b.sane() && now.saturating_sub(FIXED_AT.load(Relaxed)) < 150;
+    #[cfg(feature = "shop-diag")]
+    if from_drive && player && PLAYER.load(Relaxed) == gb {
+        // Flags: 1 our clutch slips, 2 it may, 4 the wheels turn against the gear, 8 turned round, 0x10 manual,
+        // 0x20 the clutch is in, 0x40 traction control holds back, 0x80 the handbrake is on, 0x100 the clutch
+        // slips in earnest (sliding backwards).
+        let flags = u32::from(SLIP_GB.load(Relaxed) == gb)
+            | u32::from(MAY_SLIP_GB.load(Relaxed) == gb) << 1
+            | u32::from(against) << 2
+            | u32::from(turned) << 3
+            | u32::from(MANUAL.load(Relaxed)) << 4
+            | u32::from(clutch_in()) << 5
+            | u32::from(tc::ACTIVE.load(Relaxed)) << 6
+            | u32::from(handbrake) << 7
+            | u32::from(SLIP_HARD.load(Relaxed)) << 8;
+        torque_diag::gearbox(&b, own_state, throttle, drive, revs_now, idle, redline, triggers, flags);
+    }
     if player && PLAYER.load(Relaxed) == gb {
         static LAST_LOG: AtomicU64 = AtomicU64::new(0);
         if now.saturating_sub(LAST_LOG.load(Relaxed)) >= 300 {
@@ -928,9 +981,12 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
     // The engine's revs in gear `g` at this road speed, as a share of its top:
     // they scale with the ratio (the wheels turn as fast in either gear).
     let now_ratio = ratios.get(b.engaged as usize).copied().unwrap_or(0.0);
+    // While our clutch slips in earnest the engine turns on its own: the wheels' speed at the engine says how
+    // fast the road is in this gear.
+    let road_revs = if SLIP_GB.load(Relaxed) == gb && SLIP_HARD.load(Relaxed) { f32::from_bits(DRIVE_NOW.load(Relaxed)).max(0.0) } else { revs_now };
     let revs = |g: i32| {
         let r = ratios.get(g as usize).copied()?;
-        let share = revs_now * r / now_ratio / redline;
+        let share = road_revs * r / now_ratio / redline;
         (share.is_finite() && r > 0.0).then_some(share)
     };
     // Only when the numbers look like an engine turning in a forward gear.
@@ -969,9 +1025,10 @@ unsafe extern "C" fn update_returned(_rax: u64, slot: *mut u64) {
         // Turned round with RT held: the game cuts the drive (state 1 or 2 with the byte at +0x6c set, or
         // none); full torque instead, the game's own state back at the next update's entry.
         // Turned round with RT held: the game locks the engine to the wheels, which turn backwards, so
-        // its revs fall to idle and its torque with them. A slipping clutch instead (state 4, all of the
-        // engine's torque through it): the engine revs freely and drives the wheels forwards with all it
-        // has, as a clutch let out on a car rolling the other way does.
+        // its revs fall to idle and its torque with them. A slipping clutch instead (state 4): the engine
+        // keeps its own revs (ours, below) and the game's next step gives the wheels its torque at those
+        // revs plus a pull towards its speed (0x14519bf80: the difference in speed times the engine's inertia
+        // times `+0x58`, each step), as a clutch let out on a car rolling the other way does.
         // The game's own cut (state 1 or 2 with the byte at +0x6c set) while RT is held in a forward gear: a
         // slipping clutch from now on instead.
         if !clutch_in() && SLIP_GB.load(Relaxed) != gb && MAY_SLIP_GB.load(Relaxed) == gb {
@@ -995,29 +1052,53 @@ unsafe extern "C" fn update_returned(_rax: u64, slot: *mut u64) {
                     *saved = Some((gb, rd(gb, CLUTCH_SHARE)));
                 }
                 wr(gb, DRIVE_STATE, DRIVE_SLIP);
-                // All of the engine's torque through the clutch (a clutch let out grips harder than the
-                // engine pulls) ...
-                wr(gb, CLUTCH_SHARE, 1.0f32);
-                // ... and the engine held where RT puts it, as with a slipping clutch: neither pulled down to the
-                // wheels' speed (the clutch state ties it to them, by +0x58) nor running into its limiter
-                // (which cuts the throttle). The clutch grips again once the wheels have caught up with it.
                 let engine = ENGINE.load(Relaxed);
                 let hold = f32::from_bits(HOLD_REVS.load(Relaxed));
-                if engine != 0 && hold > 0.0 {
-                    // Up to it as an engine revs freely (not in one step: that jolts the car), down to it at once.
-                    let revs: f32 = rd(engine, ENGINE_REVS);
-                    // Per step of the physics (several a frame, back to back): its own length, not the clock.
-                    let dt = match f32::from_bits(STEP_DT.load(Relaxed)) {
-                        d if d > 0.0 => d,
-                        _ => 1.0 / 60.0,
-                    };
-                    let to = if revs < hold { (revs.max(0.0) + RISE * dt).min(hold) } else { hold };
-                    wr(engine, ENGINE_REVS, to);
+                // Per step of the physics (several a frame, back to back): its own length, not the clock.
+                let dt = match f32::from_bits(STEP_DT.load(Relaxed)) {
+                    d if d > 0.0 => d,
+                    _ => 1.0 / 60.0,
+                };
+                if SLIP_HARD.load(Relaxed) {
+                    // Sliding backwards: a clutch that really slips. The engine turns at our own count of its
+                    // revs (from where it was when this began; the game's steps in between pull the engine
+                    // itself about), coming down towards idle; the wheels get its torque and what it gives up
+                    // on the way, nothing else ([`wheels_given`], at the next step).
+                    // All of the clutch here. Less does not reach the wheels: the game's step works `+0x58` out
+                    // again from the clutch's travel (`+0x54`; 0x14519d530, from 0x14519c470) before it gives
+                    // them their torque. It only reaches the throttle, read before that (0x14519da80), which
+                    // the game shuts for a clutch still coming in (`+0x58` to the power 0.4, 40% at a tenth;
+                    // measured 2026-12-12: the engine stayed at 146 Nm and the wheels never caught up).
+                    wr(gb, CLUTCH_SHARE, 1.0f32);
+                    if engine != 0 {
+                        let from = match f32::from_bits(SLIP_REVS.load(Relaxed)) {
+                            r if r > 0.0 => r,
+                            _ => rd::<f32>(engine, ENGINE_REVS),
+                        };
+                        let idle = f32::from_bits(IDLE_REVS.load(Relaxed));
+                        let to = slip_revs(from, idle, dt);
+                        SLIP_RATE.store(((to - from) / dt).to_bits(), Relaxed);
+                        SLIP_REVS.store(to.to_bits(), Relaxed);
+                        wr(engine, ENGINE_REVS, to);
+                    }
+                } else {
+                    // Elsewhere (the game's own cut with the engine bogged, the wheels turning backwards at a
+                    // crawl): all of the engine through the clutch, which ties it to the wheels; its revs
+                    // nudged up towards where RT holds them.
+                    wr(gb, CLUTCH_SHARE, 1.0f32);
+                    if engine != 0 && hold > 0.0 {
+                        let revs: f32 = rd(engine, ENGINE_REVS);
+                        let to = if revs < hold { (revs.max(0.0) + SOFT_RISE * dt).min(hold) } else { hold };
+                        wr(engine, ENGINE_REVS, to);
+                    }
                 }
             }
         }
         // The clutch: the driver's (manual), or launch control's while it holds the revs.
         if clutch_in() && PLAYER.load(Relaxed) == gb {
+            // Let out again, the clutch slips from the engine's revs then.
+            SLIP_REVS.store(0, Relaxed);
+            SLIP_RATE.store(0, Relaxed);
             let own: i32 = rd(gb, DRIVE_STATE);
             if (0..=4).contains(&own) {
                 if let Ok(mut saved) = DRIVE_SAVED.lock() {
@@ -1191,8 +1272,55 @@ pub unsafe fn install(base: usize) {
         Ok(()) => tracing::info!("manual6: engine step hooked"),
         Err(e) => tracing::warn!(error = %e, "manual6: engine step not hooked (another build?)"),
     }
+    // SAFETY: as above; `redirect_call` checks the call.
+    let given: callhook::Before = unsafe { std::mem::transmute(wheels_given as unsafe extern "C" fn(*mut Regs, u64)) };
+    match unsafe { callhook::redirect_call(base + WHEEL_TORQUE_CALL, base + WHEEL_TORQUE, given) } {
+        Ok(()) => tracing::info!("manual6: wheel torque hooked"),
+        Err(e) => tracing::warn!(error = %e, "manual6: wheel torque not hooked (another build?)"),
+    }
     // SAFETY: as above.
     unsafe { install_rt_throttle(base) };
+}
+
+/// The engine's step (0x14519b420) calls 0x14519bf80 for the torque the wheels get: the gearbox in rcx, the
+/// step's length in xmm1, the engine's torque now in xmm2 and its inertia in xmm3 (its revs and the wheels'
+/// speed at the engine on the stack). With the clutch slipping (drive state 4) that is the engine's torque plus
+/// the difference in speed times that inertia over the step, and the inertia itself is added to the wheels':
+/// a clutch that ties them to the engine within a step or two, whatever the gear.
+const WHEEL_TORQUE_CALL: usize = 0x519b97c;
+const WHEEL_TORQUE: usize = 0x519bf80;
+
+/// Before that call, while our clutch slips in earnest on the player's car: the wheels get what the engine
+/// gives ([`clutch_torque`]) and none of its inertia. At the wheels that is the engine's torque times the gear,
+/// so a tall gear pushes them less, as it does with the clutch gripping.
+/// Measured 2026-12-12 (the user's drive): tied to the engine's revs instead, the wheels spun as hard in sixth
+/// as in second.
+unsafe extern "C" fn wheels_given(regs: *mut Regs, _drivetrain: u64) {
+    // SAFETY: the thunk's saved registers; the gearbox the title is stepping.
+    unsafe {
+        let gb = (*regs).rcx;
+        if gb == 0 || gb != PLAYER.load(Relaxed) || SLIP_GB.load(Relaxed) != gb || !SLIP_HARD.load(Relaxed) || clutch_in() {
+            return;
+        }
+        if rd::<i32>(gb, DRIVE_STATE) != DRIVE_SLIP {
+            return;
+        }
+        let torque = callhook::saved_xmm_f32(regs, 2);
+        let inertia = callhook::saved_xmm_f32(regs, 3);
+        if !torque.is_finite() || !inertia.is_finite() {
+            return;
+        }
+        callhook::set_saved_xmm_f32(regs, 2, clutch_torque(torque, inertia, f32::from_bits(SLIP_RATE.load(Relaxed))));
+        callhook::set_saved_xmm_f32(regs, 3, 0.0);
+    }
+}
+
+/// The torque a slipping clutch gives the wheels (Nm at the engine): what the engine makes now, less what it
+/// spends revving itself up, plus what it gives up coming down (`rate`: how fast its revs change, rad/s each
+/// second; `inertia`: its own, kg m2). Never backwards.
+fn clutch_torque(engine: f32, inertia: f32, rate: f32) -> f32 {
+    let rate = if rate.is_finite() { rate } else { 0.0 };
+    (engine - inertia.max(0.0) * rate).max(0.0)
 }
 
 
@@ -1205,8 +1333,8 @@ const ENGINE_SPIN: usize = 0x5199370;
 /// The length of the drivetrain's last step on the player's car, seconds (f32 bits; 0: none yet).
 static STEP_DT: AtomicU32 = AtomicU32::new(0);
 
-/// Before the engine's step: while our clutch slips on the player's car, the engine gives up only the torque
-/// that reached the wheels, so it stays in its strong band and keeps pushing, as a slipping clutch does.
+/// Before the engine's step: while our clutch slips in earnest on the player's car, the engine gives up nothing
+/// here, so it stays in its strong band and keeps pushing, as a slipping clutch does.
 unsafe extern "C" fn engine_spun(regs: *mut Regs, drivetrain: u64) {
     // SAFETY: the thunk's saved registers; the drivetrain the title is stepping.
     unsafe {
@@ -1219,7 +1347,22 @@ unsafe extern "C" fn engine_spun(regs: *mut Regs, drivetrain: u64) {
             return;
         }
         let gb: u64 = rd(data, 0x2a8);
-        if gb == 0 || gb != PLAYER.load(Relaxed) || clutch_in() {
+        if gb == 0 || gb != PLAYER.load(Relaxed) {
+            return;
+        }
+        #[cfg(feature = "shop-diag")]
+        torque_diag::engine(
+            ms(),
+            ((&raw const (*regs).ret as u64 + 0x28) as *const f32).read_unaligned(),
+            drivetrain,
+            data,
+            gb,
+            engine,
+            [callhook::saved_xmm_f32(regs, 1), callhook::saved_xmm_f32(regs, 2), callhook::saved_xmm_f32(regs, 3)],
+            f32::from_bits(HOLD_REVS.load(Relaxed)),
+            f32::from_bits(SHOWN_SPEED.load(Relaxed)),
+        );
+        if clutch_in() {
             return;
         }
         let taken = callhook::saved_xmm_f32(regs, 2);
@@ -1244,9 +1387,12 @@ unsafe extern "C" fn engine_spun(regs: *mut Regs, drivetrain: u64) {
             wr(data, 0x338, (taken.abs() - more.abs()).copysign(taken));
             reached = more;
         }
-        // While our clutch slips: the engine gives up only what reached the wheels.
-        if SLIP_GB.load(Relaxed) == gb && reached.abs() < taken.abs() {
-            ((regs as *mut u8).sub(0x68).add(0x20) as *mut f32).write_unaligned(reached);
+        // While our clutch slips in earnest the engine keeps the revs we gave it this step: the game's own
+        // torque here would set it to the wheels' speed (to idle when they barely turn, where it has no torque
+        // left).
+        let _ = reached;
+        if SLIP_GB.load(Relaxed) == gb && SLIP_HARD.load(Relaxed) {
+            callhook::set_saved_xmm_f32(regs, 2, 0.0);
         }
     }
 }
@@ -1292,6 +1438,13 @@ static SLIP_SAVED: Mutex<Option<(u64, f32)>> = Mutex::new(None);
 static SLIP_GB: AtomicU64 = AtomicU64::new(0);
 /// The clutch grips again when the wheels turn this share of the engine's speed.
 const CATCH_UP: f32 = 0.97;
+/// Slipping in earnest, it grips again when the wheels turn as fast as the engine, to within this share of the
+/// speed RT holds the engine at (11 rad/s on the measured car).
+const CAUGHT_UP: f32 = 0.03;
+/// The clutch slips in earnest ([`slip_revs`]) while the car slides backwards: set at each update.
+static SLIP_HARD: AtomicBool = AtomicBool::new(false);
+/// Sliding backwards: the road passes under the driven wheels this fast backwards (m/s, about 7 km/h).
+const BACK_SLIDE: f32 = 2.0;
 /// A slipping clutch holds the engine at this share of its top with RT fully held (its strong band, below the
 /// limiter); less RT, nearer idle.
 const HOLD: f32 = 0.75;
@@ -1301,8 +1454,36 @@ static MAY_SLIP_GB: AtomicU64 = AtomicU64::new(0);
 static HOLD_REVS: AtomicU32 = AtomicU32::new(0);
 static ENGINE: AtomicU64 = AtomicU64::new(0);
 const ENGINE_REVS: u64 = 0x34;
-/// How fast a slipping clutch lets the engine rev up to where RT holds it, rad/s each second (~5700 rpm/s).
-const RISE: f32 = 600.0;
+/// How fast the engine comes down while a clutch let out bites, rad/s each second: the wheels get the engine's
+/// torque plus this times its inertia ([`clutch_torque`]; 925 Nm more on the measured car, about its best
+/// torque again).
+const FALL: f32 = 5000.0;
+/// How fast our count of the engine's revs changed at the last update (rad/s each second; f32 bits).
+static SLIP_RATE: AtomicU32 = AtomicU32::new(0);
+/// The nudge up of the other slip, rad/s each second.
+const SOFT_RISE: f32 = 600.0;
+/// The engine's revs while our clutch slips (rad/s, f32 bits; 0: it does not slip), the driven wheels' speed at
+/// the engine at the last update (rad/s), the engine's idle (rad/s) and the handbrake (0 to 1) as the
+/// player's controls last had it.
+static SLIP_REVS: AtomicU32 = AtomicU32::new(0);
+static DRIVE_NOW: AtomicU32 = AtomicU32::new(0);
+static IDLE_REVS: AtomicU32 = AtomicU32::new(0);
+static HANDBRAKE: AtomicU32 = AtomicU32::new(0);
+const IN_HANDBRAKE: u64 = 0x1c;
+
+/// Have the wheels (`drive`, rad/s at the engine) caught up with the engine of a clutch slipping in earnest,
+/// which turns at `count` (our count of its revs, 0 before the first)? `hold`: where RT holds the engine, the
+/// measure of how close is close enough.
+fn clutch_caught(drive: f32, count: f32, hold: f32) -> bool {
+    count > 0.0 && drive >= count - CAUGHT_UP * hold
+}
+
+/// The engine's revs for the next step of a clutch slipping in earnest, from `from`: down at [`FALL`], not
+/// below `idle` (the game keeps it turning there).
+fn slip_revs(from: f32, idle: f32, dt: f32) -> f32 {
+    let idle = if idle.is_finite() { idle.max(0.0) } else { 0.0 };
+    if from.is_finite() { (from - FALL * dt).max(idle) } else { idle }
+}
 
 // ---- Sitting in a car: does the pad reach the found car's controls? ------------------------------------
 /// Each step the game copies the driver's controls into the car (a new block each step, so no address
@@ -1387,6 +1568,9 @@ unsafe extern "C" fn controls_entered(regs: *mut Regs) {
     let rt = f32::from_bits(TRIGGERS[1].load(Relaxed));
     // SAFETY: the controls this step reads next.
     let (throttle, brake): (f32, f32) = unsafe { (rd(controls, IN_THROTTLE), rd(controls, IN_BRAKE)) };
+    // SAFETY: as above.
+    let handbrake: f32 = unsafe { rd(controls, IN_HANDBRAKE) };
+    HANDBRAKE.store(if handbrake.is_finite() { handbrake.to_bits() } else { 0 }, Relaxed);
     let fix = *RT_THROTTLE
         && in_vehicle() != Some(false)
         && SEATED.load(Relaxed)
@@ -1676,6 +1860,46 @@ mod tests {
         // L3 + R3 are the game's (its special ability): never touched.
         let sticks = pad::LS | pad::RS;
         assert_eq!(step(&mut fresh(), sticks, ms(0), true, false, keys), (sticks, 0, false));
+    }
+
+    #[test]
+    fn a_clutch_let_out_brings_the_engine_down_until_the_wheels_turn_as_fast() {
+        let (hold, idle, dt) = (377.0, 83.8, 1.0 / 120.0);
+        // From the limiter: down step by step, to idle in under a tenth of a second, and no further.
+        let mut revs = 500.0;
+        let mut steps = 0;
+        while revs > idle {
+            let next = slip_revs(revs, idle, dt);
+            assert!(next < revs && revs - next <= FALL * dt + 0.001);
+            revs = next;
+            steps += 1;
+        }
+        assert_eq!(revs, idle);
+        assert!((9..=11).contains(&steps), "{steps} steps");
+        assert_eq!(slip_revs(idle, idle, dt), idle);
+        assert_eq!(slip_revs(f32::NAN, idle, dt), idle);
+        assert_eq!(slip_revs(100.0, f32::NAN, dt), 100.0 - FALL * dt);
+        // The wheels have caught up once they turn as fast as the engine does now, wherever that is.
+        assert!(!clutch_caught(-210.0, 458.0, hold));
+        assert!(!clutch_caught(150.0, 250.0, hold));
+        assert!(clutch_caught(240.0, 250.0, hold));
+        assert!(clutch_caught(300.0, 250.0, hold));
+        // Before the first count there is nothing to catch.
+        assert!(!clutch_caught(300.0, 0.0, hold));
+    }
+
+    #[test]
+    fn a_slipping_clutch_gives_the_wheels_what_the_engine_gives() {
+        let inertia = 0.185;
+        // Holding its revs: the engine's torque, no more (the gear makes of it what it makes at the wheels).
+        assert_eq!(clutch_torque(930.0, inertia, 0.0), 930.0);
+        // Coming down from the limiter, it gives up what it had as well; revving up, it would keep some.
+        assert!((clutch_torque(400.0, inertia, -FALL) - (400.0 + 925.0)).abs() < 0.1);
+        assert!((clutch_torque(930.0, inertia, 900.0) - (930.0 - 166.5)).abs() < 0.1);
+        // Never anything backwards.
+        assert_eq!(clutch_torque(100.0, inertia, 900.0), 0.0);
+        assert_eq!(clutch_torque(-64.0, inertia, 0.0), 0.0);
+        assert_eq!(clutch_torque(500.0, inertia, f32::NAN), 500.0);
     }
 
     #[test]
