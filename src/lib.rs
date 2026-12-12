@@ -594,15 +594,20 @@ fn overlay() {
     }
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let started = std::process::Command::new("powershell.exe")
+    let mut command = std::process::Command::new("powershell.exe");
+    command
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
         .arg(&script)
         .arg("-File")
         .arg(hud_file())
         .arg("-GamePid")
-        .arg(std::process::id().to_string())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+        .arg(std::process::id().to_string());
+    // With its own version the display asks GitHub once for the latest release, and says so on the screen
+    // when that one is newer (Update.cs).
+    if !std::env::var("MANUAL6_UPDATE_CHECK").is_ok_and(|v| v == "0" || v == "off") {
+        command.arg("-Version").arg(env!("CARGO_PKG_VERSION"));
+    }
+    let started = command.creation_flags(CREATE_NO_WINDOW).spawn();
     match started {
         Ok(child) => tracing::info!(pid = child.id(), "manual6: gear display started"),
         Err(e) => tracing::warn!(error = %e, "manual6: gear display not started"),

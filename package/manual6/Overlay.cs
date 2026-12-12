@@ -47,6 +47,7 @@ namespace Manual6
         long lastTick, lastTop, lastSettings;
         MenuOverlay menu;
         PerfOverlay perf;
+        UpdateOverlay update;
         bool menuOpen;
 
         protected override CreateParams CreateParams
@@ -59,7 +60,10 @@ namespace Manual6
             }
         }
 
-        public Overlay(string file, int gamePid, int screenNo, bool demo)
+        public Overlay(string file, int gamePid, int screenNo, bool demo) : this(file, gamePid, screenNo, demo, "") { }
+
+        // `version`: the mod's own, for the update note (empty: no check).
+        public Overlay(string file, int gamePid, int screenNo, bool demo, string version)
         {
             this.file = file;
             this.demo = demo;
@@ -85,10 +89,17 @@ namespace Manual6
                 string perfFile = string.IsNullOrEmpty(file) ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), "manual6-perf.txt");
                 perf = new PerfOverlay(perfFile, screen);
                 perf.Show();
+                // The update note: asks GitHub once for the latest release (Update.cs).
+                if (!string.IsNullOrEmpty(version))
+                {
+                    string noteFile = string.IsNullOrEmpty(file) ? "" : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), "manual6-update.txt");
+                    update = new UpdateOverlay(version, noteFile, screen, dpi);
+                    update.Show();
+                }
                 timer.Start();
                 Tick();
             };
-            FormClosed += delegate { if (menu != null) menu.Close(); if (perf != null) perf.Close(); };
+            FormClosed += delegate { if (menu != null) menu.Close(); if (perf != null) perf.Close(); if (update != null) update.Close(); };
         }
 
         float GaugeScale { get { return dpi * set.Size; } }
@@ -169,6 +180,7 @@ namespace Manual6
             bool perfPage = menu != null && menu.PerfPage;
             if (perf != null)
                 perf.Tick(now, dt, (target.Driving && set.Show && set.Perf) || perfPage, Bounds, GaugeScale, set, menu != null ? menu.Lang : "ar");
+            if (update != null) update.Tick(now, dt, target.Driving && set.Show, set, menu != null ? menu.Lang : "ar");
             if (fade < 0.01f && !want) { Present(null); return; }
             // Back on top of the game four times a second: a borderless full-screen game puts itself above us.
             if (now - lastTop >= 250)

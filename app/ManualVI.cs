@@ -1,6 +1,6 @@
 ﻿// ManualVI.exe: the mod's features and controls, and the mod itself from the GitHub releases
 // (https://github.com/Lqpv/ManualVI/releases): downloads the latest release zip, checks it against the SHA-256
-// GitHub gives for it, and installs it into Larp\mods with the release's own scripts\install.ps1. Updates itself
+// GitHub gives for it, and installs it into the mods folder of larp or VODKA with the release's own scripts\install.ps1. Updates itself
 // the same way (the release's ManualVI.exe).
 //
 // One borderless window, painted by hand (Home, Features, Controls). Built with the C# compiler that comes with
@@ -26,7 +26,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ManualVI")]
 [assembly: AssemblyProduct("ManualVI")]
-[assembly: AssemblyDescription("ManualVI: manual gearbox mod for larp, installer and updater")]
+[assembly: AssemblyDescription("ManualVI: manual gearbox mod for larp and VODKA, installer and updater")]
 [assembly: AssemblyVersion(ManualVI.App.AppVersion + ".0")]
 [assembly: AssemblyFileVersion(ManualVI.App.AppVersion + ".0")]
 
@@ -89,37 +89,37 @@ namespace ManualVI
                 { "GNote", "ينحفظ على طول، وإذا اللعبة شغالة يتغير العداد فيها خلال ثانية." },
                 { "S_dual", "عدادين" }, { "S_round", "دائري" }, { "S_digital", "رقمي" }, { "S_sport", "رياضي" }, { "S_minimal", "بسيط" },
                 { "Lang", "English" },
-                { "Tagline", "قير عادي بست سرعات مع كلتش لـ larp، نسخة إكس بوكس 1.0.2.1" },
+                { "Tagline", "قير عادي بست سرعات مع كلتش لـ larp و VODKA، نسخة إكس بوكس 1.0.2.1" },
                 { "Quick", "وصول سريع" },
-                { "FolderCap", "مجلد Larp" }, { "FolderTitle", "تغيير المجلد" },
+                { "FolderCap", "المجلد" }, { "FolderTitle", "تغيير المجلد" },
                 { "LogCap", "آخر تشغيل" }, { "LogTitle", "السجل" },
                 { "CheckCap", "التحديث" }, { "CheckTitle", "تحقق الحين" }, { "CheckSub", "آخر نسخة: {0}" },
-                { "BtnPick", "اختر مجلد Larp" }, { "BtnCheck", "تحقق من التحديث" }, { "BtnApp", "حدّث البرنامج" },
+                { "BtnPick", "اختر المجلد" }, { "BtnCheck", "تحقق من التحديث" }, { "BtnApp", "حدّث البرنامج" },
                 { "BtnInstall", "ثبّت المود" }, { "BtnUpdate", "حدّث المود" }, { "BtnReinstall", "أعد التثبيت" }, { "BtnBusy", "جاري..." },
                 { "Remove", "احذف المود ›" },
                 { "LblApp", "البرنامج" }, { "LblLatest", "آخر نسخة" },
                 { "ModLine", "المود {0}" }, { "UpToDate", "محدّث" }, { "UpdateAvail", "فيه تحديث" },
                 { "PillReady", "جاهز" }, { "PillUpdate", "فيه تحديث" }, { "PillNotInstalled", "المود مو مثبّت" },
-                { "PillNoLarp", "ما لقيت Larp" }, { "PillOffline", "ما فيه اتصال" }, { "PillBusy", "جاري العمل" },
+                { "PillNoLarp", "ما لقيت المجلد" }, { "PillOffline", "ما فيه اتصال" }, { "PillBusy", "جاري العمل" },
                 { "Keyboard", "كيبورد" },
                 { "Ctrl0", "تشغيل وإطفاء القير العادي" }, { "Ctrl1", "قير لفوق / قير لتحت" }, { "Ctrl2", "الكلتش" }, { "Ctrl3", "المنيو (نوع الدفع والعداد)" },
                 { "CtrlNote", "عداد القير يطلع تحت يمين الشاشة وأنت سايق، واللعبة لازم تكون Borderless أو Windowed." },
-                { "ConfirmRemove", "تبي تحذف المود من Larp؟" },
+                { "ConfirmRemove", "تبي تحذف المود؟" },
                 { "NotInstalled", "مو مثبّت" },
                 { "Checking", "جاري التحقق من GitHub..." },
                 { "CheckFailed", "ما قدرت أوصل لـ GitHub: {0}" },
                 { "Downloading", "جاري تنزيل {0}..." },
-                { "Installing", "جاري التثبيت في Larp..." },
+                { "Installing", "جاري التثبيت..." },
                 { "BadHash", "الملف اللي نزل ما يطابق اللي في GitHub. ما تم شي." },
                 { "BadZip", "الملف اللي نزل ما فيه المود. ما تم شي." },
-                { "NoFolder", "اختر مجلد Larp (اللي فيه bin\\larp.exe)." },
+                { "NoFolder", "اختر مجلد Larp (اللي فيه bin\\larp.exe) أو مجلد VODKA (اللي فيه vodka.exe)." },
                 { "GameRunning", "اللعبة شغالة. سكّرها كامل وبعدين جرّب." },
                 { "Installed", "تم تثبيت المود {0}. شغّل اللعبة واستمتع." },
                 { "Removed", "تم حذف المود." },
                 { "Failed", "ما تم: {0}" },
                 { "NoLog", "ما فيه سجل للحين، يطلع بعد ما تشغّل اللعبة مع المود." },
-                { "NotFound", "ما لقيت مجلد Larp. اختره من «تغيير المجلد»." },
-                { "FolderSet", "تم اختيار مجلد Larp." },
+                { "NotFound", "ما لقيت مجلد Larp ولا VODKA. اختره من «تغيير المجلد»." },
+                { "FolderSet", "تم اختيار المجلد." },
                 { "AppUpdated", "تم تحديث البرنامج إلى {0}." },
                 { "NoRelease", "ما لقيت إصدار فيه المود في GitHub." },
                 { "Ready", "جاهز." },
@@ -135,37 +135,37 @@ namespace ManualVI
                 { "GNote", "Saved at once; with the game running, its gauge changes within a second." },
                 { "S_dual", "Dual" }, { "S_round", "Round" }, { "S_digital", "Digital" }, { "S_sport", "Sport" }, { "S_minimal", "Minimal" },
                 { "Lang", "عربي" },
-                { "Tagline", "A manual 6-speed gearbox with a clutch for larp (GTA VI Xbox 1.0.2.1)" },
+                { "Tagline", "A manual 6-speed gearbox with a clutch for larp and VODKA (GTA VI Xbox 1.0.2.1)" },
                 { "Quick", "Quick access" },
-                { "FolderCap", "Larp folder" }, { "FolderTitle", "Change" },
+                { "FolderCap", "Folder" }, { "FolderTitle", "Change" },
                 { "LogCap", "Last run" }, { "LogTitle", "Log" },
                 { "CheckCap", "Updates" }, { "CheckTitle", "Check now" }, { "CheckSub", "Latest: {0}" },
-                { "BtnPick", "Pick Larp folder" }, { "BtnCheck", "Check for updates" }, { "BtnApp", "Update the app" },
+                { "BtnPick", "Pick the folder" }, { "BtnCheck", "Check for updates" }, { "BtnApp", "Update the app" },
                 { "BtnInstall", "Install the mod" }, { "BtnUpdate", "Update the mod" }, { "BtnReinstall", "Reinstall" }, { "BtnBusy", "Working..." },
                 { "Remove", "Uninstall ›" },
                 { "LblApp", "App" }, { "LblLatest", "Latest" },
                 { "ModLine", "Mod {0}" }, { "UpToDate", "Latest" }, { "UpdateAvail", "Update" },
                 { "PillReady", "Ready" }, { "PillUpdate", "Update available" }, { "PillNotInstalled", "Not installed" },
-                { "PillNoLarp", "No Larp folder" }, { "PillOffline", "Offline" }, { "PillBusy", "Working" },
+                { "PillNoLarp", "No folder" }, { "PillOffline", "Offline" }, { "PillBusy", "Working" },
                 { "Keyboard", "Keyboard" },
                 { "Ctrl0", "Manual on / off" }, { "Ctrl1", "Gear up / gear down" }, { "Ctrl2", "Clutch" }, { "Ctrl3", "Menu (drive layout, gauge)" },
                 { "CtrlNote", "The gear display shows at the bottom right while driving; the game must be borderless or windowed." },
-                { "ConfirmRemove", "Remove the mod from Larp?" },
+                { "ConfirmRemove", "Remove the mod?" },
                 { "NotInstalled", "not installed" },
                 { "Checking", "Checking GitHub..." },
                 { "CheckFailed", "Could not reach GitHub: {0}" },
                 { "Downloading", "Downloading {0}..." },
-                { "Installing", "Installing into Larp..." },
+                { "Installing", "Installing..." },
                 { "BadHash", "The download does not match the one on GitHub. Nothing was changed." },
                 { "BadZip", "The download does not contain the mod. Nothing was changed." },
-                { "NoFolder", "Pick the Larp folder (the one with bin\\larp.exe)." },
+                { "NoFolder", "Pick the Larp folder (the one with bin\\larp.exe) or the VODKA folder (the one with vodka.exe)." },
                 { "GameRunning", "The game is running. Close it completely, then try again." },
                 { "Installed", "Mod {0} installed. Start the game and enjoy." },
                 { "Removed", "Mod removed." },
                 { "Failed", "Failed: {0}" },
                 { "NoLog", "No log yet; it appears once the game has run with the mod." },
-                { "NotFound", "No Larp folder found. Pick it with \"Change\"." },
-                { "FolderSet", "Larp folder set." },
+                { "NotFound", "No Larp or VODKA folder found. Pick it with \"Change\"." },
+                { "FolderSet", "Folder set." },
                 { "AppUpdated", "App updated to {0}." },
                 { "NoRelease", "No release with the mod found on GitHub." },
                 { "Ready", "Ready." },
@@ -187,7 +187,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.10.1";
+        public const string AppVersion = "1.11.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -462,7 +462,7 @@ namespace ManualVI
         void DrawFooter(Graphics g)
         {
             g.FillRectangle(new SolidBrush(A(215, 9, 8, 13)), 0, 572, W, 28);
-            Txt(g, "Larp: " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
+            Txt(g, (larpDir == "" ? "Larp" : RunnerName(larpDir)) + ": " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
             var gr = M(700, 572, 240, 28);
             Txt(g, "ManualVI v" + AppVersion + "  ·  GitHub", F(12, false), Hov("github") ? Color.White : A(150, 255, 255, 255), gr, 2, false, true);
             AddHot("github", gr, () => { Process.Start("https://github.com/" + Repo + "/releases"); });
@@ -893,9 +893,32 @@ namespace ManualVI
             catch { }
         }
 
+        // The mods folders of the runners in a folder: larp's is <folder>\mods (larp.exe is in <folder>\bin);
+        // VODKA's, a fork of larp, is the one beside vodka.exe (in <folder>\bin, or in <folder> itself).
+        static List<string> ModsDirs(string dir)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrEmpty(dir)) return list;
+            try
+            {
+                if (File.Exists(Path.Combine(dir, "bin", "larp.exe"))) list.Add(Path.Combine(dir, "mods"));
+                if (File.Exists(Path.Combine(dir, "bin", "vodka.exe"))) list.Add(Path.Combine(dir, "bin", "mods"));
+                if (File.Exists(Path.Combine(dir, "vodka.exe")) && !list.Contains(Path.Combine(dir, "mods"))) list.Add(Path.Combine(dir, "mods"));
+            }
+            catch { }
+            return list;
+        }
+
         static bool IsLarpDir(string dir)
         {
-            return !string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "bin", "larp.exe"));
+            return ModsDirs(dir).Count > 0;
+        }
+
+        static string RunnerName(string dir)
+        {
+            bool larp = File.Exists(Path.Combine(dir, "bin", "larp.exe"));
+            bool vodka = File.Exists(Path.Combine(dir, "bin", "vodka.exe")) || File.Exists(Path.Combine(dir, "vodka.exe"));
+            return larp && vodka ? "Larp + VODKA" : vodka ? "VODKA" : "Larp";
         }
 
         static string FindLarpDir()
@@ -920,10 +943,12 @@ namespace ManualVI
             try { subs = Directory.GetDirectories(dir); } catch { return null; }
             foreach (var d in subs)
             {
-                if (Path.GetFileName(d).Equals("bin", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(d, "larp.exe")))
+                bool bin = Path.GetFileName(d).Equals("bin", StringComparison.OrdinalIgnoreCase);
+                if (bin && (File.Exists(Path.Combine(d, "larp.exe")) || File.Exists(Path.Combine(d, "vodka.exe"))))
                 {
                     if (dir.IndexOf(@"\target\", StringComparison.OrdinalIgnoreCase) < 0) return dir;
                 }
+                if (!bin && File.Exists(Path.Combine(d, "vodka.exe")) && d.IndexOf(@"\target\", StringComparison.OrdinalIgnoreCase) < 0) return d;
             }
             foreach (var d in subs)
             {
@@ -936,17 +961,25 @@ namespace ManualVI
         // null: no Larp folder; "": not installed; "?": installed, version unknown.
         string InstalledVersion()
         {
-            if (!IsLarpDir(larpDir)) return null;
-            if (!File.Exists(Path.Combine(larpDir, "mods", "manual6.dll"))) return "";
-            string f = Path.Combine(larpDir, "mods", "manual6", "installed.txt");
-            try
+            var all = ModsDirs(larpDir);
+            if (all.Count == 0) return null;
+            // With two runners in the folder, the mod counts as installed when both have it: the older version.
+            string lowest = null;
+            foreach (var mods in all)
             {
-                if (File.Exists(f))
-                    foreach (var line in File.ReadAllLines(f))
-                        if (line.StartsWith("Version:")) return line.Substring(8).Trim();
+                if (!File.Exists(Path.Combine(mods, "manual6.dll"))) return "";
+                string v = "?";
+                string f = Path.Combine(mods, "manual6", "installed.txt");
+                try
+                {
+                    if (File.Exists(f))
+                        foreach (var line in File.ReadAllLines(f))
+                            if (line.StartsWith("Version:")) { v = line.Substring(8).Trim(); break; }
+                }
+                catch { }
+                if (lowest == null || ParseVersion(v) < ParseVersion(lowest)) lowest = v;
             }
-            catch { }
-            return "?";
+            return lowest;
         }
 
         static System.Version ParseVersion(string text)
@@ -958,16 +991,16 @@ namespace ManualVI
 
         bool GameRunning()
         {
-            string bin = Path.Combine(larpDir, "bin") + Path.DirectorySeparatorChar;
-            foreach (var p in Process.GetProcesses())
-            {
-                try
+            string under = larpDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            foreach (var name in new[] { "larp", "vodka" })
+                foreach (var p in Process.GetProcessesByName(name))
                 {
-                    string path = p.MainModule.FileName;
-                    if (path.StartsWith(bin, StringComparison.OrdinalIgnoreCase)) return true;
+                    try
+                    {
+                        if (p.MainModule.FileName.StartsWith(under, StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                    catch { }
                 }
-                catch { }
-            }
             return false;
         }
 
@@ -985,7 +1018,9 @@ namespace ManualVI
 
         void OpenLog()
         {
-            string log = IsLarpDir(larpDir) ? Path.Combine(larpDir, "logs", "manual6.log") : "";
+            // The mod writes its log in the logs folder beside its mods folder: the newest one.
+            string log = ModsDirs(larpDir).Select(m => Path.Combine(Path.GetDirectoryName(m), "logs", "manual6.log"))
+                .Where(File.Exists).OrderByDescending(f => File.GetLastWriteTimeUtc(f)).FirstOrDefault() ?? "";
             if (log != "" && File.Exists(log)) Process.Start("notepad.exe", "\"" + log + "\""); else Say(T("NoLog"));
         }
 
@@ -1172,9 +1207,11 @@ namespace ManualVI
             {
                 try
                 {
-                    var mods = Path.Combine(dir, "mods");
-                    if (File.Exists(Path.Combine(mods, "manual6.dll"))) File.Delete(Path.Combine(mods, "manual6.dll"));
-                    if (Directory.Exists(Path.Combine(mods, "manual6"))) Directory.Delete(Path.Combine(mods, "manual6"), true);
+                    foreach (var mods in ModsDirs(dir))
+                    {
+                        if (File.Exists(Path.Combine(mods, "manual6.dll"))) File.Delete(Path.Combine(mods, "manual6.dll"));
+                        if (Directory.Exists(Path.Combine(mods, "manual6"))) Directory.Delete(Path.Combine(mods, "manual6"), true);
+                    }
                     Say(T("Removed"));
                 }
                 catch (Exception e) { Say(string.Format(T("Failed"), e.Message)); }

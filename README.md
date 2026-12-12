@@ -6,13 +6,14 @@
 
 ## العربية
 
-مود قير عادي (يدوي) بست سرعات لـ **larp** (GTA VI، نسخة إكس بوكس **1.0.2.1**). ينحط كملف DLL في مجلد
-`Larp\mods` مثل المنيوهات. ومعه تعديلات على القيادة وعداد للقير.
+مود قير عادي (يدوي) بست سرعات لـ **larp** و **VODKA** (GTA VI، نسخة إكس بوكس **1.0.2.1**). ينحط كملف DLL في
+مجلد المودات مثل المنيوهات: `Larp\mods` في larp، ومجلد `mods` اللي جنب `vodka.exe` في VODKA. ومعه تعديلات على
+القيادة وعداد للقير.
 
 ### برنامج ManualVI
 
 نزّل **`ManualVI.exe`** بس من صفحة الإصدارات (Releases) وشغّله. البرنامج فيه كل مميزات المود وأزراره، ومنه تثبّت المود
-أو تحذفه وتفتح السجل. ينزّل المود بنفسه من GitHub، ويتأكد إنه نفس اللي في GitHub (SHA-256)، ويثبّته في `Larp\mods`.
+أو تحذفه وتفتح السجل. ينزّل المود بنفسه من GitHub، ويتأكد إنه نفس اللي في GitHub (SHA-256)، ويثبّته في مجلد مودات larp أو VODKA.
 وكل ما تفتحه يتحقق إذا فيه نسخة جديدة من المود أو من البرنامج نفسه، وإذا فيه يسألك ويحدّث. سكّر اللعبة قبل التثبيت.
 
 في صفحة **العداد** تختار شكل عداد القير (عدادين، دائري، رقمي، رياضي، بسيط) وألوانه (6 ألوان) وحجمه ووضوحه، وتسحبه
@@ -24,7 +25,7 @@
 ### التثبيت
 
 1. سكّر اللعبة.
-2. شغّل **`ManualVI.exe`** واضغط "ثبّت المود". يدوّر على مجلد Larp بنفسه (أو اختره بزر تصفح).
+2. شغّل **`ManualVI.exe`** واضغط "ثبّت المود". يدوّر على مجلد Larp أو VODKA بنفسه (أو اختره بزر تصفح).
 3. أو بدون البرنامج: نزّل ملف `ManualVI-v….zip` وفكّه، وشغّل **`Install-Manual6.cmd`**، وللإزالة **`Uninstall-Manual6.cmd`**.
 
 ### الأزرار
@@ -73,7 +74,9 @@
 
 - `MANUAL6=0` يطفي المود كامل، و `MANUAL6_OVERLAY=0` يطفي العداد.
 - `MANUAL6_MENU_KEY` يغيّر زر المنيو بدل Home (رقم الزر، مثلاً `0x76` لزر F7).
-- السجل في `Larp\logs\manual6.log`.
+- السجل في `Larp\logs\manual6.log` (في VODKA: مجلد `logs` اللي جنب `vodka.exe`).
+- أول ما تشتغل اللعبة يشيّك المود على آخر إصدار في GitHub، وإذا فيه تحديث يطلع تنبيه فوق الشاشة (التحديث نفسه من
+  `ManualVI.exe`). `MANUAL6_UPDATE_CHECK=0` يطفّي الفحص.
 
 ### الرخصة
 
@@ -84,14 +87,15 @@
 
 ## English
 
-A manual 6-speed gearbox mod for **larp** (GTA VI, Xbox build **1.0.2.1**), loaded as a DLL from `Larp\mods`,
-like the menus. with extra driving fixes and a gear display.
+A manual 6-speed gearbox mod for **larp** and **VODKA** (GTA VI, Xbox build **1.0.2.1**), loaded as a DLL from
+the mods folder like the menus (`Larp\mods` for larp, the `mods` folder beside `vodka.exe` for VODKA), with
+extra driving fixes and a gear display.
 
 ## The ManualVI app
 
 Download just **`ManualVI.exe`** from the Releases page and run it. It shows all the mod's features and its controls,
 installs or uninstalls the mod and opens its log. It downloads the mod from GitHub itself, checks it against the
-SHA-256 GitHub gives, and installs it into `Larp\mods`. Each time it opens it checks for a new version of the mod
+SHA-256 GitHub gives, and installs it into the mods folder of larp or VODKA. Each time it opens it checks for a new version of the mod
 or of the app itself, asks, and updates. Close the game before installing.
 
 On its **Gauge** page you pick the gear gauge's style (dual, round, digital, sport, minimal), colours (6), size and
@@ -103,7 +107,7 @@ If Windows shows "Windows protected your PC", press **More info**, then **Run an
 ## Install
 
 1. Close the game.
-2. Run **`ManualVI.exe`** and press "Install the mod". It finds your Larp folder (or pick it with Browse).
+2. Run **`ManualVI.exe`** and press "Install the mod". It finds your Larp or VODKA folder (or pick it with Browse).
 3. Or without the app: download `ManualVI-v….zip`, unzip it and run **`Install-Manual6.cmd`**;
    **`Uninstall-Manual6.cmd`** removes the mod.
 
@@ -148,7 +152,9 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
   rpm (grey: the car's own, blue: switched). Back to the car's own with stock or when you drive another car.
   Cars of the same model nearby may drive the same way while it is switched. `MANUAL6_MENU_KEY` sets another menu
   key than Home (a virtual-key code, e.g. `0x76` for F7).
-- `MANUAL6=0` turns the whole mod off. Log: `Larp\logs\manual6.log`.
+- `MANUAL6=0` turns the whole mod off. Log: `Larp\logs\manual6.log` (VODKA: the `logs` folder beside `vodka.exe`).
+- When the game starts the mod asks GitHub for its latest release; if there is a newer one, a note at the top of
+  the screen says so (the update itself is done with `ManualVI.exe`). `MANUAL6_UPDATE_CHECK=0` turns the check off.
 
 ## Driving changes
 

@@ -1,8 +1,9 @@
 ﻿<#
 .SYNOPSIS
-    Installs (or removes) the Manual 6 mod (manual6.dll) into a Larp folder's mods folder.
+    Installs (or removes) the Manual 6 mod (manual6.dll) into the mods folder of larp or of VODKA.
 .DESCRIPTION
-    larp loads every .dll in Larp\mods. The mod needs the original larp.exe: one with Manual 6 built in
+    larp loads every .dll in Larp\mods; VODKA (a fork of larp) those in the mods folder beside vodka.exe.
+    A folder with both gets the mod in both. The mod needs the original larp.exe: one with Manual 6 built in
     (an older way of installing it) would hook the game twice, so it is swapped back for the original
     found in Larp\backups (and kept in backups\manual6-builtin-exe).
 .EXAMPLE
@@ -28,9 +29,30 @@ $BuiltInMarker = 'manual gearbox hooked'
 
 function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
 
+# The mods folders of the runners in a folder: larp's is <folder>\mods (larp.exe is in <folder>\bin);
+# VODKA's is the one beside vodka.exe (in <folder>\bin, or in <folder> itself).
+function Get-ModsDirs([string]$Dir) {
+    $list = @()
+    if (-not $Dir) { return $list }
+    if (Test-Path -LiteralPath (Join-Path $Dir 'bin\larp.exe') -PathType Leaf) { $list += (Join-Path $Dir 'mods') }
+    if (Test-Path -LiteralPath (Join-Path $Dir 'bin\vodka.exe') -PathType Leaf) { $list += (Join-Path $Dir 'bin\mods') }
+    if (Test-Path -LiteralPath (Join-Path $Dir 'vodka.exe') -PathType Leaf) {
+        $beside = Join-Path $Dir 'mods'
+        if ($list -notcontains $beside) { $list += $beside }
+    }
+    return $list
+}
+
 function Test-LarpDir([string]$Dir) {
-    if (-not $Dir) { return $false }
-    return (Test-Path -LiteralPath (Join-Path $Dir 'bin\larp.exe') -PathType Leaf)
+    return (@(Get-ModsDirs $Dir).Count -gt 0)
+}
+
+function Get-RunnerName([string]$Dir) {
+    $larp = Test-Path -LiteralPath (Join-Path $Dir 'bin\larp.exe') -PathType Leaf
+    $vodka = (Test-Path -LiteralPath (Join-Path $Dir 'bin\vodka.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $Dir 'vodka.exe') -PathType Leaf)
+    if ($larp -and $vodka) { return 'larp + VODKA' }
+    if ($vodka) { return 'VODKA' }
+    return 'larp'
 }
 
 function Find-LarpDirs {
@@ -43,11 +65,13 @@ function Find-LarpDirs {
         'C:\Games', 'D:\Games'
     ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique
     foreach ($s in $starts) {
-        foreach ($exe in @(Get-ChildItem -LiteralPath $s -Filter 'larp.exe' -Recurse -Depth 4 -File -ErrorAction SilentlyContinue)) {
-            if ($exe.Directory.Name -ne 'bin') { continue }
-            $dir = $exe.Directory.Parent.FullName
-            if ($dir -like '*\target\*' -or $dir -like '*Manual6-Custom-Backup*') { continue }
-            if (-not $found.Contains($dir)) { $found.Add($dir) }
+        foreach ($name in @('larp.exe', 'vodka.exe')) {
+            foreach ($exe in @(Get-ChildItem -LiteralPath $s -Filter $name -Recurse -Depth 4 -File -ErrorAction SilentlyContinue)) {
+                $dir = $exe.Directory.FullName
+                if ($exe.Directory.Name -eq 'bin') { $dir = $exe.Directory.Parent.FullName } elseif ($name -eq 'larp.exe') { continue }
+                if ($dir -like '*\target\*' -or $dir -like '*Manual6-Custom-Backup*' -or $dir -like '*\backups\*') { continue }
+                if (-not $found.Contains($dir)) { $found.Add($dir) }
+            }
         }
     }
     return $found
@@ -68,65 +92,67 @@ function Test-Contains([string]$File, [string]$Text) {
 }
 
 function Stop-IfRunning([string]$Dir) {
-    $bin = (Join-Path $Dir 'bin').TrimEnd('\') + '\'
-    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        try { $_.Path -and $_.Path.StartsWith($bin, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
+    $under = $Dir.TrimEnd('\') + '\'
+    $running = @(Get-Process -Name 'larp', 'vodka' -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and $_.Path.StartsWith($under, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
     })
     if ($running.Count -gt 0) {
         Say ""
         Say ("  [!] The game is running: {0}" -f (($running | ForEach-Object { "$($_.Name) (PID $($_.Id))" }) -join ', ')) Red
         Say "      Close the game completely, then run this again." Yellow
-        throw "larp is running"
+        throw "the game is running"
     }
 }
 
 # ---- Pick the Larp folder ---------------------------------------------------------------------------
 Say ""
 Say "=== Manual 6 (gearbox, clutch, no forced brake, torque fixes, gear display) ===" Cyan
-if ($Uninstall) { Say "    Uninstall" Cyan } else { Say "    Install into Larp\mods" Cyan }
+if ($Uninstall) { Say "    Uninstall" Cyan } else { Say "    Install into the mods folder of larp or VODKA" Cyan }
 Say ""
 
 if (-not $Uninstall -and -not (Test-Path -LiteralPath $Dll -PathType Leaf)) { throw "Missing $Dll" }
 
 if (-not (Test-LarpDir $LarpDir)) {
-    if ($LarpDir) { Say "  '$LarpDir' has no bin\larp.exe." Yellow }
+    if ($LarpDir) { Say "  '$LarpDir' has no larp.exe or vodka.exe." Yellow }
     $LarpDir = ""
-    Say "  Looking for your Larp folder..." Gray
+    Say "  Looking for your larp or VODKA folder..." Gray
     $dirs = @(Find-LarpDirs)
     if ($dirs.Count -eq 1 -and -not $Interactive) {
         $LarpDir = $dirs[0]
     } elseif ($dirs.Count -ge 1) {
         for ($i = 0; $i -lt $dirs.Count; $i++) {
-            Say ("   [{0}] {1}   (larp {2})" -f ($i + 1), $dirs[$i], (Get-LarpVersion $dirs[$i])) White
+            Say ("   [{0}] {1}   ({2} {3})" -f ($i + 1), $dirs[$i], (Get-RunnerName $dirs[$i]), (Get-LarpVersion $dirs[$i])) White
         }
         Say "   [0] Type another folder" White
         $pick = Read-Host "  Number"
         if ($pick -match '^\d+$' -and [int]$pick -ge 1 -and [int]$pick -le $dirs.Count) { $LarpDir = $dirs[[int]$pick - 1] }
     }
     while (-not (Test-LarpDir $LarpDir)) {
-        $LarpDir = (Read-Host "  Paste the Larp folder (the one with bin\larp.exe inside)").Trim('"', ' ')
+        $LarpDir = (Read-Host "  Paste the folder (the one with bin\larp.exe, bin\vodka.exe or vodka.exe inside)").Trim('"', ' ')
         if (-not $LarpDir) { throw "No folder given" }
-        if (-not (Test-LarpDir $LarpDir)) { Say "  No bin\larp.exe there." Yellow }
+        if (-not (Test-LarpDir $LarpDir)) { Say "  No larp.exe or vodka.exe there." Yellow }
     }
 }
 $LarpDir = (Resolve-Path -LiteralPath $LarpDir).Path
 $Exe = Join-Path $LarpDir 'bin\larp.exe'
-$Mods = Join-Path $LarpDir 'mods'
-Say "  Larp folder: $LarpDir   (larp $(Get-LarpVersion $LarpDir))" Green
+$ModsDirs = @(Get-ModsDirs $LarpDir)
+Say "  Folder: $LarpDir   ($(Get-RunnerName $LarpDir) $(Get-LarpVersion $LarpDir))" Green
 Stop-IfRunning $LarpDir
 
 # ---- Uninstall ----------------------------------------------------------------------------------------
 if ($Uninstall) {
     $gone = $false
-    foreach ($p in @((Join-Path $Mods 'manual6.dll'), (Join-Path $Mods 'manual6'))) {
-        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force; $gone = $true }
+    foreach ($Mods in $ModsDirs) {
+        foreach ($p in @((Join-Path $Mods 'manual6.dll'), (Join-Path $Mods 'manual6'))) {
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force; $gone = $true; Say "  Removed: $p" Gray }
+        }
     }
-    if ($gone) { Say "  Removed Manual 6 from Larp\mods." Green } else { Say "  Manual 6 was not installed." Gray }
+    if ($gone) { Say "  Removed Manual 6." Green } else { Say "  Manual 6 was not installed." Gray }
     exit 0
 }
 
 # ---- A larp.exe with Manual 6 built in goes back to the original ---------------------------------------
-if (Test-Contains $Exe $BuiltInMarker) {
+if ((Test-Path -LiteralPath $Exe -PathType Leaf) -and (Test-Contains $Exe $BuiltInMarker)) {
     Say "  Your larp.exe has an older Manual 6 built in: putting the original larp.exe back..." Yellow
     $version = Get-LarpVersion $LarpDir
     $originals = @(Get-ChildItem -LiteralPath (Join-Path $LarpDir 'backups') -Filter 'larp.exe' -Recurse -File -ErrorAction SilentlyContinue |
@@ -145,28 +171,31 @@ if (Test-Contains $Exe $BuiltInMarker) {
 }
 
 # ---- Copy the mod ---------------------------------------------------------------------------------------
-New-Item -ItemType Directory -Path (Join-Path $Mods 'manual6') -Force | Out-Null
-try {
-    Copy-Item -LiteralPath $Dll -Destination (Join-Path $Mods 'manual6.dll') -Force -ErrorAction Stop
-    Copy-Item -Path (Join-Path $Assets '*') -Destination (Join-Path $Mods 'manual6') -Recurse -Force -ErrorAction Stop
-} catch {
-    Say "  [!] Could not copy into $Mods : $($_.Exception.Message)" Red
-    Say "      Close the game, or run the installer as Administrator." Yellow
-    throw
+foreach ($Mods in $ModsDirs) {
+    New-Item -ItemType Directory -Path (Join-Path $Mods 'manual6') -Force | Out-Null
+    try {
+        Copy-Item -LiteralPath $Dll -Destination (Join-Path $Mods 'manual6.dll') -Force -ErrorAction Stop
+        Copy-Item -Path (Join-Path $Assets '*') -Destination (Join-Path $Mods 'manual6') -Recurse -Force -ErrorAction Stop
+    } catch {
+        Say "  [!] Could not copy into $Mods : $($_.Exception.Message)" Red
+        Say "      Close the game, or run the installer as Administrator." Yellow
+        throw
+    }
+    Get-ChildItem -LiteralPath $Mods -Recurse -File | Where-Object { $_.Name -like 'manual6*' -or $_.DirectoryName -like '*\manual6' } |
+        ForEach-Object { try { Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue } catch {} }
+    $VersionFile = Join-Path $Package 'version.txt'
+    $Version = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -TotalCount 1).Trim() } else { '?' }
+    @(
+        "Manual 6 installed $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+        "Version: $Version"
+        "Files: $Mods\manual6.dll, $Mods\manual6\  (Uninstall-Manual6.cmd removes them)"
+    ) | Set-Content -LiteralPath (Join-Path $Mods 'manual6\installed.txt') -Encoding UTF8
+    Say "  Installed in $Mods" Gray
 }
-Get-ChildItem -LiteralPath $Mods -Recurse -File | Where-Object { $_.Name -like 'manual6*' -or $_.DirectoryName -like '*\manual6' } |
-    ForEach-Object { try { Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue } catch {} }
-$VersionFile = Join-Path $Package 'version.txt'
-$Version = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -TotalCount 1).Trim() } else { '?' }
-@(
-    "Manual 6 installed $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
-    "Version: $Version"
-    "Files: mods\manual6.dll, mods\manual6\  (Uninstall-Manual6.cmd removes them)"
-) | Set-Content -LiteralPath (Join-Path $Mods 'manual6\installed.txt') -Encoding UTF8
 
 Say ""
-Say "  Done. Manual 6 is installed in Larp\mods." Green
+Say "  Done. Manual 6 is installed." Green
 Say "  Pad: B+X = manual on/off, B = up, X = down, LB = clutch." Gray
 Say "  Gear gauge: shown while driving; style and place in the in-game menu (R1 + Left or Home) or on the Gauge page of ManualVI.exe." Gray
-Say "  Log: Larp\logs\manual6.log. MANUAL6=0 turns the mod off, MANUAL6_OVERLAY=0 the display." Gray
+Say "  Log: logs\manual6.log beside the mods folder. MANUAL6=0 turns the mod off, MANUAL6_OVERLAY=0 the display." Gray
 exit 0
