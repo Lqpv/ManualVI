@@ -37,6 +37,9 @@ pub enum Nav {
 enum Row {
     Drive,
     Manual,
+    /// Quick shift (menu.ini `quickshift=1`): in manual the press shifts, the gear is in at once, and any gear
+    /// goes in at any speed.
+    QuickShift,
     /// Traction control's level (menu.ini `tc=`, 0 off to 3 high).
     Tc,
     /// The black bars above and below the picture (menu.ini `bars=0`: removed).
@@ -70,7 +73,7 @@ enum Row {
     MenuY,
 }
 
-const MAIN: [Row; 9] = [Row::Drive, Row::Manual, Row::Tc, Row::Launch, Row::Perf, Row::Garage, Row::Bars, Row::Gauge, Row::Menu];
+const MAIN: [Row; 10] = [Row::Drive, Row::Manual, Row::QuickShift, Row::Tc, Row::Launch, Row::Perf, Row::Garage, Row::Bars, Row::Gauge, Row::Menu];
 const PERF: [Row; 2] = [Row::PerfShow, Row::PerfReset];
 const MENU_ROWS: [Row; 5] = [Row::MenuLang, Row::MenuSize, Row::MenuPlace, Row::MenuX, Row::MenuY];
 /// The moves' range in steps; a step is half a percent of the screen (Gauges.cs, Menu.cs).
@@ -216,7 +219,13 @@ impl Menu {
         manual_gearbox::tc::LEVEL.store(m.tc_level(), Relaxed);
         manual_gearbox::letterbox::REMOVE.store(!m.bars(), Relaxed);
         manual_gearbox::launch::PERCENT.store(m.launch(), Relaxed);
+        manual_gearbox::set_quick_shift(m.quick_shift());
         m
+    }
+
+    /// Quick shift on (off unless menu.ini says `quickshift=1`).
+    fn quick_shift(&self) -> bool {
+        self.look.get("quickshift") == Some("1")
     }
 
     /// The black bars shown (the game's own; the default).
@@ -314,6 +323,14 @@ impl Menu {
             }
             Row::Manual => {
                 manual_gearbox::set_manual(!manual_gearbox::manual_on());
+                return;
+            }
+            Row::QuickShift => {
+                let on = !self.quick_shift();
+                self.look.set("quickshift", if on { "1" } else { "0" });
+                self.look_dirty = true;
+                manual_gearbox::set_quick_shift(on);
+                tracing::info!(on, "manual6: quick shift (menu)");
                 return;
             }
             Row::Gauge | Row::Menu | Row::Perf => return,
@@ -437,7 +454,7 @@ impl Menu {
     fn write_state(&self) {
         let (wanted, own) = (drive::WANTED.load(Relaxed), drive::OWN.load(Relaxed));
         let text = format!(
-            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\ntc={}\r\nbars={}\r\nlaunch={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\ngarage={}\r\n",
+            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\nquickshift={}\r\ntc={}\r\nbars={}\r\nlaunch={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\ngarage={}\r\n",
             u8::from(self.open),
             format!("{:?}", self.page).to_lowercase(),
             self.sel,
@@ -446,6 +463,7 @@ impl Menu {
             if wanted == own { drive::STOCK } else { wanted },
             drive::name(own),
             u8::from(manual_gearbox::manual_on()),
+            u8::from(self.quick_shift()),
             self.tc_level(),
             u8::from(self.bars()),
             self.launch(),

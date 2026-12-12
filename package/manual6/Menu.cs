@@ -132,6 +132,7 @@ namespace Manual6
             {
                 case "drive": return L("نوع الدفع", "Drive layout");
                 case "manual": return L("القير العادي", "Manual gearbox");
+                case "quickshift": return L("التبديل السريع", "Quick shift");
                 case "tc": return L("التحكم بالجر (TC)", "Traction control");
                 case "bars": return L("الأشرطة السوداء", "Black bars");
                 case "launch": return L("لانش كنترول", "Launch control");
@@ -165,7 +166,7 @@ namespace Manual6
             if (Get("page") == "perf") return L("الأداء: 0-100، أعلى سرعة، G", "Performance: 0-100, top speed, G");
             if (Get("page") == "gauge") return place ? L("مكان العداد", "Gauge Position") : L("إعدادات العداد", "Gauge Settings");
             if (Get("page") == "menu") return place ? L("مكان المنيو", "Menu Position") : L("إعدادات المنيو", "Menu Settings");
-            return row == "drive" || row == "manual" || row == "tc" || row == "launch" || row == "perf" || row == "garage" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
+            return row == "drive" || row == "manual" || row == "quickshift" || row == "tc" || row == "launch" || row == "perf" || row == "garage" ? L("القيادة", "Driving") : L("الإعدادات", "Settings");
         }
 
         string Value(string row, GaugeSettings set)
@@ -182,6 +183,7 @@ namespace Manual6
                     string car = Get("car");
                     return car != "" && car != "-" ? L("الأصلي", "Stock") + " · " + car : L("الأصلي", "Stock");
                 case "manual": return Get("manual") == "1" ? L("شغّال", "On") : L("طافي", "Off");
+                case "quickshift": return Get("quickshift") == "1" ? L("شغّال", "On") : L("طافي", "Off");
                 case "launch": return Get("launch") == "0" || Get("launch") == "" ? L("طافي", "Off") : Get("launch") + L("٪ من أعلى لفة", "% of top revs");
                 case "bars": return Get("bars") == "0" ? L("مشالة", "Removed") : L("ظاهرة", "Shown");
                 case "tc":

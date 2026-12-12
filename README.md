@@ -51,6 +51,9 @@
   TC في العداد تومض وهو يخفف. LT مع RT (برن اوت) يوقفه لين تفك LT. يشتغل بالكنترولر بس.
 - **لانش كنترول** (من المنيو: 40٪ إلى 80٪ من أعلى لفة): وأنت واقف اضغط LT و RT كامل، يفك الكلتش ويثبّت اللفات
   (لمبة LAUNCH خضراء)، وفك LT تنطلق. وهو شغّال، LT و RT وأنت واقف لانش مو برن اوت.
+- **التبديل السريع** (من المنيو، مع القير العادي): القير يدخل أول ما تضغط زر التبديل، بدون كلتش وبدون قطع بنزين،
+  وتقدر تنزّل لأي قير على أي سرعة، حتى من الرابع للأول وأنت مسرع (المكينة توقف عند حدها والتواير اللي تدفع تنسحب
+  لتحت). وهو طافي، التبديل على طريقة اللعبة، والتنزيل اللي يطلّع اللفات فوق الحد ينرفض.
 - **الأشرطة السوداء** (من المنيو): تشيل الأشرطة السوداء اللي فوق وتحت الصورة، وترجعها.
 - **قائمة تعديل الكراج (تجريبي)** (من المنيو): تفتح قائمة تعديل السيارة حقت اللعبة نفسها وأنت في أي مكان، بدون ما تروح
   الكراج. أول مرة لازم تدخل كراج تعديل بسيارتك وتطلع منه عشان المود يتعرف عليه، وبعدها الزر ينفتح. وأنت في مقعد
@@ -69,6 +72,8 @@
   سيارة ثانية. وأنت مغيّره، ممكن السيارات اللي من نفس موديلك في الشارع تمشي بنفس الدفع.
 - **بدون فرامل إجبارية**: إذا السيارة تنزلق لورا وأنت دايس بنزين، ما تفرمل لحالها ولا تولّع لمبات الفرامل.
 - **العزم بعد لفة السيارة**: يظل عزم دوران المحرك متاحاً حتى بعد حدوث دوران غير منضبط للعجلات (انزلاق)؛ إذ ينزلق القابض (الكلاتش) بدلاً من أن تقطع اللعبة نقل الحركة، ولا ينخفض ​​دوران المحرك إلى مستوى الخمول (Idle)، بل يبقى عند المستوى الذي يحدده وضع دواسة الوقود إلى حين استعادة العجلات لتماسكها. وهكذا، فإن عزم الدوران الذي كانت اللعبة تهدره في السابق، يصل الآن إلى العجلات..
+- **فك الكلتش والسيارة راجعة لورا**: إذا فكيت الكلتش أو الجلنط والسيارة لسا راجعة لورا وأنت دايس بنزين، الكلتش يعض مثل الحقيقي: المكينة تعطي التواير عزمها ومعه دفعة الكلتش، وبعدها كل سيارة على قوة مكينتها والقير اللي هي فيه، يا تفحط التواير يا يطيح العزم.
+- **التبديل وقت التفحيط**: التبديل ما عاد يعلق وقت ما الكلتش ينزلق (كان ياخذ من ثانية إلى ثلاث ثواني).
 
 ### ملاحظات
 
@@ -134,6 +139,10 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
 - **Launch control** (in the menu: 40% to 80% of the top revs): standing, press LT and RT fully; the clutch goes in and
   the revs are held (a green LAUNCH lamp); let LT go to launch. While it is on, LT and RT standing launch instead of a
   burnout.
+- **Quick shift** (in the menu, with the manual gearbox): the gear is in the moment the shift button is pressed, with no
+  clutch work and no throttle cut, and any gear goes in at any speed, even first from fourth at full speed (the
+  engine stops at its limiter and drags the driven wheels down). While it is off the game shifts its own way, and a
+  downshift that would take the revs past the top is refused.
 - **Black bars** (in the menu): removes the black bars above and below the picture, or brings them back.
 - **Garage tuning menu (beta)** (in the menu): opens the game's own car tuning menu wherever you are, without
   driving to the garage. Drive into a tuning garage and out once first, so the mod learns it; the row then unlocks.
@@ -164,6 +173,10 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
 - Engine torque kept after a spin: the clutch slips instead of the game cutting the drive, and the engine is
   not dragged to idle: it stays where the throttle holds it until the wheels catch up. The torque the game threw
   away now reaches the wheels.
+- A clutch let out while the car still slides backwards (after a spin, the clutch or the handbrake let go, throttle held)
+  bites as a real one does: the wheels get the engine's torque and what the engine gives up coming down, and from
+  there each car spins its tyres or bogs by its own engine and gear.
+- A gear change no longer hangs while the clutch slips (it used to take one to three seconds in a drift).
 
 ## How it works
 

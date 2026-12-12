@@ -436,6 +436,16 @@ fn driving() -> bool {
         && ms().saturating_sub(PLAYER_SEEN.load(Relaxed)) < 300
 }
 
+/// Quick shift (the menu's, menu.ini `quickshift=1`), in manual: the press of a shift button shifts, not its
+/// release, the gear is in at once ([`quick_gear`]) instead of after the game's own clutch work (measured
+/// 2026-12-12: clutch down 0.14 s, a wait of 0.1 s, the gear, clutch back 0.23 s, the throttle shut meanwhile),
+/// and no downshift is refused for over-revving the engine.
+static QUICK_SHIFT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quick_shift(on: bool) {
+    QUICK_SHIFT.store(on, Relaxed);
+}
+
 /// Pad-side state of the two shift buttons.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Key {
@@ -454,9 +464,11 @@ struct PadSide {
     keys: [Key; 2],
     /// A tap held back in automatic is given to the game until then.
     pulse: [Option<Instant>; 2],
+    /// Quick shift: this press has shifted already.
+    fired: [bool; 2],
 }
 
-static PAD: Mutex<PadSide> = Mutex::new(PadSide { keys: [Key::Up, Key::Up], pulse: [None, None] });
+static PAD: Mutex<PadSide> = Mutex::new(PadSide { keys: [Key::Up, Key::Up], pulse: [None, None], fired: [false, false] });
 
 /// Both shift buttons pressed this close together: the switch.
 const TOGETHER: Duration = Duration::from_millis(150);
@@ -470,7 +482,7 @@ pub fn filter_pad(buttons: u32, left_trigger: f32, right_trigger: f32, now: Inst
     TRIGGERS[0].store(left_trigger.to_bits(), Relaxed);
     TRIGGERS[1].store(right_trigger.to_bits(), Relaxed);
     let mut side = PAD.lock().unwrap_or_else(PoisonError::into_inner);
-    let (mut out, shift, toggled) = step(&mut side, buttons, now, driving(), MANUAL.load(Relaxed), *KEYS);
+    let (mut out, shift, toggled) = step(&mut side, buttons, now, driving(), MANUAL.load(Relaxed), QUICK_SHIFT.load(Relaxed), *KEYS);
     drop(side);
     // In manual, in a car (by the layer's word when it has one, else the found car): the clutch button is
     // the clutch's alone, held or not, so the game never gets it there (LB, the drive-by weapon, came
@@ -510,8 +522,9 @@ pub fn set_manual(on: bool) {
 
 /// One pad reading through the filter: the buttons the title gets, the
 /// shift asked for (+n, -n, 0), and whether the switch (both shift buttons
-/// together) was pressed. On foot everything passes untouched.
-fn step(side: &mut PadSide, buttons: u32, now: Instant, driving: bool, manual: bool, keys: (u32, u32)) -> (u32, i32, bool) {
+/// together) was pressed. On foot everything passes untouched. `quick`: in manual a press shifts at once
+/// (a hold still gives the game its button after the tap time, the gear changed all the same).
+fn step(side: &mut PadSide, buttons: u32, now: Instant, driving: bool, manual: bool, quick: bool, keys: (u32, u32)) -> (u32, i32, bool) {
     let masks = [keys.0, keys.1];
     let mut out = buttons;
     let mut shift = 0;
@@ -520,13 +533,18 @@ fn step(side: &mut PadSide, buttons: u32, now: Instant, driving: bool, manual: b
         for i in 0..2 {
             side.keys[i] = if buttons & masks[i] != 0 { Key::Passed } else { Key::Up };
             side.pulse[i] = None;
+            side.fired[i] = false;
         }
         return (out, 0, false);
     }
     // Newly pressed: deciding.
-    for i in 0..2 {
+    for (i, dir) in [(0, 1), (1, -1)] {
         if buttons & masks[i] != 0 && side.keys[i] == Key::Up {
             side.keys[i] = Key::Deciding(now);
+            side.fired[i] = manual && quick;
+            if side.fired[i] {
+                shift += dir;
+            }
         }
     }
     // Both deciding: the switch.
@@ -546,20 +564,25 @@ fn step(side: &mut PadSide, buttons: u32, now: Instant, driving: bool, manual: b
             (true, k) => k,
             (false, Key::Deciding(_)) => {
                 if manual {
-                    shift += dir;
+                    if !side.fired[i] {
+                        shift += dir;
+                    }
                 } else {
                     side.pulse[i] = Some(now + PULSE);
                 }
                 Key::Up
             }
             (false, Key::Shift(t)) => {
-                if now.duration_since(t) < TAP {
+                if now.duration_since(t) < TAP && !side.fired[i] {
                     shift += dir;
                 }
                 Key::Up
             }
             (false, _) => Key::Up,
         };
+        if !down {
+            side.fired[i] = false;
+        }
         if down && side.keys[i] != Key::Passed {
             out &= !masks[i];
         }
@@ -692,6 +715,12 @@ fn decide(b: &Box_, held: i32, mut pending: i32, revs: impl Fn(i32) -> Option<f3
     (gear, refused)
 }
 
+/// Quick shift: is `gear` one to put in at once? Only between forward gears: into and out of reverse the
+/// game's own way.
+fn quick_gear(b: &Box_, gear: i32) -> bool {
+    gear != b.engaged && b.engaged >= b.first && gear >= b.first && gear <= b.top()
+}
+
 /// The limits to write: the held gear inside what the game itself allows;
 /// in first, reverse stays reachable (stopping and backing up as stock).
 fn limits(b: &Box_, gear: i32) -> (i32, i32) {
@@ -737,10 +766,10 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
         // SAFETY: the gearbox the title is about to update.
         unsafe { wr(saved_gb, DRIVE_STATE, state) };
     }
-    if let Some((saved_gb, share)) = SLIP_SAVED.lock().ok().and_then(|mut s| s.take_if(|s| s.0 == gb)) {
-        // SAFETY: as above.
-        unsafe { wr(saved_gb, CLUTCH_SHARE, share) };
-    }
+    // The clutch's share our slip wrote after the last update needs no putting back: the game's step has worked
+    // it out again from the clutch's travel since (0x14519d530). Putting an old one back kept a gear change
+    // waiting for as long as our clutch slipped (the game changes gear once the share is down at zero; measured
+    // 2026-12-12: 0.7 to 3.5 s instead of a quarter of a second).
     #[cfg(feature = "shop-diag")]
     // SAFETY: the gearbox the title is about to update.
     let own_state: i32 = unsafe { rd(gb, DRIVE_STATE) };
@@ -993,14 +1022,31 @@ unsafe extern "C" fn update_entered(regs: *mut Regs, rsi: u64) {
     // Turned round with RT held, the engine's revs say nothing of the road speed in another gear (the
     // wheels turn against the car's way): no downshift is refused then.
     let trusted = !turned && now_ratio > 0.0 && redline > idle && idle > 0.0 && revs_now >= 0.0 && revs_now <= 1.5 * redline;
+    // Quick shift: any gear at any speed, down to first from fourth at full speed too (the user, 2026-12-12:
+    // "even if it is not logical"); the engine is then spun past its top by the wheels and holds them back.
+    let guarded = trusted && !QUICK_SHIFT.load(Relaxed);
     let pending = PENDING.swap(0, Relaxed);
-    let (gear, refused) = decide(&b, HELD.load(Relaxed), pending, |g| if trusted { revs(g) } else { None });
+    let (gear, refused) = decide(&b, HELD.load(Relaxed), pending, |g| if guarded { revs(g) } else { None });
     if refused > 0 {
         REFUSED_AT.store(now.max(1), Relaxed);
         tracing::info!(gear, "manual gearbox: downshift refused (over-rev)");
     }
     HELD.store(gear, Relaxed);
     let (highest, lowest) = limits(&b, gear);
+    if QUICK_SHIFT.load(Relaxed) && quick_gear(&b, highest) {
+        // The gear itself, before the update sees it: no gear wanted that is not in, so the game's clutch
+        // (travel, share and where it is headed: all the way out) and its throttle stay as they are, and its
+        // own count of a change under way starts again.
+        // SAFETY: the player's gearbox the title is about to update; a gear inside its range.
+        unsafe {
+            wr(gb, ENGAGED, highest);
+            wr(gb, WANTED, highest);
+            wr(gb, CLUTCH_TRAVEL, 1.0f32);
+            wr(gb, CLUTCH_SHARE, 1.0f32);
+            wr(gb, CLUTCH_TARGET, 1.0f32);
+            wr(gb, SHIFT_TIME, 0.0f32);
+        }
+    }
     UNDER_WAY.with(|u| u.borrow_mut().push((regs.ret, gb, b.highest, b.lowest)));
     // SAFETY: the player's gearbox during its update; restored on return.
     unsafe {
@@ -1047,9 +1093,6 @@ unsafe extern "C" fn update_returned(_rax: u64, slot: *mut u64) {
             if (0..=4).contains(&own) {
                 if let Ok(mut saved) = DRIVE_SAVED.lock() {
                     *saved = Some((gb, own));
-                }
-                if let Ok(mut saved) = SLIP_SAVED.lock() {
-                    *saved = Some((gb, rd(gb, CLUTCH_SHARE)));
                 }
                 wr(gb, DRIVE_STATE, DRIVE_SLIP);
                 let engine = ENGINE.load(Relaxed);
@@ -1433,7 +1476,11 @@ const AGAINST: f32 = 2.0;
 const DRIVE_SLIP: i32 = 4;
 /// How much of the engine's torque the slipping clutch passes (0 to 1).
 const CLUTCH_SHARE: u64 = 0x58;
-static SLIP_SAVED: Mutex<Option<(u64, f32)>> = Mutex::new(None);
+/// The clutch's travel (0 in, 1 out; the share is worked out from it each step) and where it is headed (0
+/// while a gear is wanted that is not in yet), and the time a gear change has waited with the clutch in.
+const CLUTCH_TRAVEL: u64 = 0x54;
+const CLUTCH_TARGET: u64 = 0x60;
+const SHIFT_TIME: u64 = 0x70;
 /// The gearbox whose clutch slips (the player's, from turning against the gear until the wheels catch up).
 static SLIP_GB: AtomicU64 = AtomicU64::new(0);
 /// The clutch grips again when the wheels turn this share of the engine's speed.
@@ -1798,7 +1845,7 @@ mod tests {
     }
 
     fn fresh() -> PadSide {
-        PadSide { keys: [Key::Up, Key::Up], pulse: [None, None] }
+        PadSide { keys: [Key::Up, Key::Up], pulse: [None, None], fired: [false, false] }
     }
 
     #[test]
@@ -1808,20 +1855,61 @@ mod tests {
         let mut s = fresh();
         let keys = (pad::B, pad::X);
         // A tap of B while driving in manual: hidden from the title, one shift up.
-        assert_eq!(step(&mut s, pad::B | pad::A, ms(0), true, true, keys), (pad::A, 0, false));
-        assert_eq!(step(&mut s, pad::A, ms(100), true, true, keys), (pad::A, 1, false));
+        assert_eq!(step(&mut s, pad::B | pad::A, ms(0), true, true, false, keys), (pad::A, 0, false));
+        assert_eq!(step(&mut s, pad::A, ms(100), true, true, false, keys), (pad::A, 1, false));
         // A slower tap (past the switch window, inside the tap time): still a shift, down.
-        assert_eq!(step(&mut s, pad::X, ms(200), true, true, keys), (0, 0, false));
-        assert_eq!(step(&mut s, pad::X, ms(380), true, true, keys), (0, 0, false));
-        assert_eq!(step(&mut s, 0, ms(420), true, true, keys), (0, -1, false));
+        assert_eq!(step(&mut s, pad::X, ms(200), true, true, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(380), true, true, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, 0, ms(420), true, true, false, keys), (0, -1, false));
         // Held past the tap time: the title gets X, no shift.
-        assert_eq!(step(&mut s, pad::X, ms(500), true, true, keys), (0, 0, false));
-        assert_eq!(step(&mut s, pad::X, ms(700), true, true, keys), (0, 0, false));
-        assert_eq!(step(&mut s, pad::X, ms(800), true, true, keys), (pad::X, 0, false));
-        assert_eq!(step(&mut s, 0, ms(900), true, true, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(500), true, true, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(700), true, true, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(800), true, true, false, keys), (pad::X, 0, false));
+        assert_eq!(step(&mut s, 0, ms(900), true, true, false, keys), (0, 0, false));
         // On foot: untouched, at once.
-        assert_eq!(step(&mut s, pad::B, ms(1000), false, true, keys), (pad::B, 0, false));
-        assert_eq!(step(&mut s, 0, ms(1050), false, true, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::B, ms(1000), false, true, false, keys), (pad::B, 0, false));
+        assert_eq!(step(&mut s, 0, ms(1050), false, true, false, keys), (0, 0, false));
+    }
+
+    #[test]
+    fn quick_shift_shifts_on_the_press() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut s = fresh();
+        let keys = (pad::B, pad::X);
+        // The press itself shifts, hidden from the title; its release does not shift again.
+        assert_eq!(step(&mut s, pad::B | pad::A, ms(0), true, true, true, keys), (pad::A, 1, false));
+        assert_eq!(step(&mut s, pad::B | pad::A, ms(60), true, true, true, keys), (pad::A, 0, false));
+        assert_eq!(step(&mut s, pad::A, ms(100), true, true, true, keys), (pad::A, 0, false));
+        // Two quick taps: two shifts.
+        assert_eq!(step(&mut s, pad::X, ms(200), true, true, true, keys), (0, -1, false));
+        assert_eq!(step(&mut s, 0, ms(230), true, true, true, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(260), true, true, true, keys), (0, -1, false));
+        // Held past the tap time the title gets the button, and nothing more shifts.
+        assert_eq!(step(&mut s, pad::X, ms(460), true, true, true, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(560), true, true, true, keys), (pad::X, 0, false));
+        assert_eq!(step(&mut s, 0, ms(600), true, true, true, keys), (0, 0, false));
+        // Both at once is still the switch: the two presses cancel out.
+        assert_eq!(step(&mut s, pad::B | pad::X, ms(700), true, true, true, keys), (0, 0, true));
+        assert_eq!(step(&mut s, 0, ms(800), true, false, true, keys), (0, 0, false));
+        // In automatic nothing shifts.
+        assert_eq!(step(&mut s, pad::B, ms(900), true, false, true, keys), (0, 0, false));
+        assert_eq!(step(&mut s, 0, ms(950), true, false, true, keys).1, 0);
+    }
+
+    #[test]
+    fn quick_shift_puts_in_forward_gears_only() {
+        // Six forward gears from 1 (0 is reverse).
+        let b = |engaged| Box_ { engaged, ..gearbox() };
+        let g = gearbox();
+        assert!(quick_gear(&b(g.first), g.first + 1));
+        assert!(quick_gear(&b(g.first + 2), g.first + 1));
+        assert!(!quick_gear(&b(g.first + 1), g.first + 1), "already in");
+        if g.first > 0 {
+            assert!(!quick_gear(&b(g.first - 1), g.first), "out of reverse the game's own way");
+            assert!(!quick_gear(&b(g.first), g.first - 1), "into reverse the game's own way");
+        }
+        assert!(!quick_gear(&b(g.first), g.gears), "past the top");
     }
 
     #[test]
@@ -1831,14 +1919,14 @@ mod tests {
         let mut s = fresh();
         let keys = (pad::B, pad::X);
         // Held: the title gets it after the switch window.
-        assert_eq!(step(&mut s, pad::B, ms(0), true, false, keys), (0, 0, false));
-        assert_eq!(step(&mut s, pad::B, ms(200), true, false, keys), (pad::B, 0, false));
-        assert_eq!(step(&mut s, 0, ms(300), true, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::B, ms(0), true, false, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::B, ms(200), true, false, false, keys), (pad::B, 0, false));
+        assert_eq!(step(&mut s, 0, ms(300), true, false, false, keys), (0, 0, false));
         // A quick tap: given to the title right after, briefly.
-        assert_eq!(step(&mut s, pad::X, ms(400), true, false, keys), (0, 0, false));
-        assert_eq!(step(&mut s, 0, ms(450), true, false, keys), (pad::X, 0, false));
-        assert_eq!(step(&mut s, 0, ms(480), true, false, keys), (pad::X, 0, false));
-        assert_eq!(step(&mut s, 0, ms(520), true, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(400), true, false, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, 0, ms(450), true, false, false, keys), (pad::X, 0, false));
+        assert_eq!(step(&mut s, 0, ms(480), true, false, false, keys), (pad::X, 0, false));
+        assert_eq!(step(&mut s, 0, ms(520), true, false, false, keys), (0, 0, false));
     }
 
     #[test]
@@ -1848,18 +1936,18 @@ mod tests {
         let mut s = fresh();
         let keys = (pad::B, pad::X);
         let both = pad::B | pad::X;
-        assert_eq!(step(&mut s, pad::B, ms(0), true, false, keys), (0, 0, false));
-        assert_eq!(step(&mut s, both, ms(60), true, false, keys), (0, 0, true));
-        assert_eq!(step(&mut s, both, ms(400), true, false, keys), (0, 0, false));
-        assert_eq!(step(&mut s, pad::X, ms(450), true, true, keys), (0, 0, false));
-        assert_eq!(step(&mut s, 0, ms(500), true, true, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::B, ms(0), true, false, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, both, ms(60), true, false, false, keys), (0, 0, true));
+        assert_eq!(step(&mut s, both, ms(400), true, false, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::X, ms(450), true, true, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, 0, ms(500), true, true, false, keys), (0, 0, false));
         // Too far apart: not the switch (B passes in automatic, X is decided on its own).
-        assert_eq!(step(&mut s, pad::B, ms(600), true, false, keys), (0, 0, false));
-        assert_eq!(step(&mut s, pad::B, ms(800), true, false, keys), (pad::B, 0, false));
-        assert_eq!(step(&mut s, both, ms(900), true, false, keys), (pad::B, 0, false));
+        assert_eq!(step(&mut s, pad::B, ms(600), true, false, false, keys), (0, 0, false));
+        assert_eq!(step(&mut s, pad::B, ms(800), true, false, false, keys), (pad::B, 0, false));
+        assert_eq!(step(&mut s, both, ms(900), true, false, false, keys), (pad::B, 0, false));
         // L3 + R3 are the game's (its special ability): never touched.
         let sticks = pad::LS | pad::RS;
-        assert_eq!(step(&mut fresh(), sticks, ms(0), true, false, keys), (sticks, 0, false));
+        assert_eq!(step(&mut fresh(), sticks, ms(0), true, false, false, keys), (sticks, 0, false));
     }
 
     #[test]
@@ -1913,6 +2001,8 @@ mod tests {
         assert_eq!(decide(&b, 4, -1, |g| Some(if g == 3 { 1.2 } else { 0.6 })), (4, 1));
         // Unknown revs: allowed.
         assert_eq!(decide(&b, 4, -1, |_| None), (3, 0));
+        // Quick shift asks with no revs: fourth down to first at any speed.
+        assert_eq!(decide(&b, 4, -3, |_| None), (1, 0));
         // In reverse (engaged 0), held unknown: starts from first.
         let mut r = b;
         r.engaged = 0;
