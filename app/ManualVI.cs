@@ -201,7 +201,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.17.0";
+        public const string AppVersion = "1.18.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -249,7 +249,7 @@ namespace ManualVI
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(20, 18, 28);
+            BackColor = Theme.Bg;
             Text = "ManualVI " + AppVersion;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             using (var g = CreateGraphics()) scale = g.DpiX / 96f;
@@ -316,18 +316,32 @@ namespace ManualVI
         static Color A(int a, int r, int g, int b) { return Color.FromArgb(a, r, g, b); }
 
         // Body text (the language's font), titles (the heading face), and text of any language (names typed by the user).
-        Font F(float px, bool bold) { return Face(Theme.Body(Rtl), px, bold ? FontStyle.Bold : FontStyle.Regular); }
-        Font HF(float px) { string fam = Theme.Heading(Rtl); return Face(fam, px, HeadingStyle(fam)); }
-        Font FA(float px, bool bold) { return Face(Theme.Any, px, bold ? FontStyle.Bold : FontStyle.Regular); }
-        // "Bahnschrift SemiBold" is already heavy; any other heading face is made bold.
-        static FontStyle HeadingStyle(string family) { return family.StartsWith("Bahnschrift") ? FontStyle.Regular : FontStyle.Bold; }
+        Font F(float px, bool bold) { return Face(px, bold ? 1 : 0); }
+        Font HF(float px) { return Face(px, 2); }
+        Font FA(float px, bool bold) { return Face(px, bold ? 1 : 0); }
 
-        Font Face(string family, float px, FontStyle style)
+        // The app's typeface at a size. weight: 0 regular, 1 semibold, 2 bold.
+        Font Face(float px, int weight)
         {
-            string key = family + "|" + px + "|" + (int)style;
+            string key = px + "|" + weight;
             Font f;
-            if (!fonts.TryGetValue(key, out f)) fonts[key] = f = new Font(family, px, style, GraphicsUnit.Pixel);
+            if (!fonts.TryGetValue(key, out f)) fonts[key] = f = Theme.Make(px, weight);
             return f;
+        }
+
+        // A card: a lifted surface with a hairline round it, lighter under the mouse.
+        static void Sheet(Graphics g, RectangleF r, float rad, bool hot = false)
+        {
+            using (var p = Round(r, rad))
+            using (var b = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2), hot ? A(250, 46, 42, 68) : A(232, 32, 29, 48), hot ? A(250, 36, 33, 54) : A(232, 22, 20, 34), 90f))
+                g.FillPath(b, p);
+            Border(g, r, rad, A(hot ? 74 : 26, 255, 255, 255));
+        }
+
+        // A shape filled with the sunset.
+        static void SunFill(Graphics g, RectangleF r, float rad, bool hot = false, float angle = 0f)
+        {
+            using (var p = Round(r, rad)) using (var b = Theme.Sun(r, angle, hot)) g.FillPath(b, p);
         }
 
         RectangleF M(float x, float y, float w, float h) { return new RectangleF(Rtl ? W - x - w : x, y, w, h); }
@@ -368,6 +382,8 @@ namespace ManualVI
                 sf.LineAlignment = wrap ? StringAlignment.Near : StringAlignment.Center;
                 if (!wrap) sf.FormatFlags |= StringFormatFlags.NoWrap;
                 sf.Trimming = StringTrimming.EllipsisCharacter;
+                // (The typeface stands tall in its line: a line a hair taller than its box is still drawn whole.)
+                if (!wrap) { float tall = f.GetHeight(g); if (tall > r.Height) { r.Y -= (tall - r.Height) / 2; r.Height = tall; } }
                 g.DrawString(text, f, b, r, sf);
             }
         }
@@ -381,7 +397,7 @@ namespace ManualVI
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.ScaleTransform(scale, scale);
             hots.Clear();
@@ -399,26 +415,24 @@ namespace ManualVI
         void DrawBackground(Graphics g)
         {
             var body = new RectangleF(0, 0, W, H);
-            using (var b = new LinearGradientBrush(body, Color.FromArgb(20, 21, 27), Theme.Bg, 90f)) g.FillRectangle(b, body);
-            // A warm light from the top corner, a cool one low on the other side.
-            Glow(g, Rtl ? 80 : W - 80, -40, 560, A(70, 255, 110, 20));
-            Glow(g, Rtl ? W - 60 : 60, H + 40, 460, A(34, 70, 120, 255));
-            // Fine diagonal lines, like a carbon weave, very faint.
-            using (var pen = new Pen(A(7, 255, 255, 255), 1f))
-                for (float x = -H; x < W; x += 14) g.DrawLine(pen, x, H, x + H, 0);
+            using (var b = new LinearGradientBrush(body, Color.FromArgb(22, 18, 38), Theme.Bg, 90f)) g.FillRectangle(b, body);
+            // A sunset in the top corner (pink, amber beside it), and a cool violet low on the other side.
+            Glow(g, Rtl ? 100 : W - 100, -70, 540, A(72, 255, 61, 129));
+            Glow(g, Rtl ? 360 : W - 360, -170, 430, A(48, 255, 160, 70));
+            Glow(g, Rtl ? W - 30 : 30, H + 70, 540, A(50, 104, 84, 255));
 
             // The gear knob (home page only).
             if (page == "home") DrawShifter(g);
 
             // Dark side behind the text, and the bottom.
             var side = new RectangleF(0, 0, W, H);
-            using (var b = new LinearGradientBrush(side, A(200, 14, 15, 19), A(0, 14, 15, 19), Rtl ? 180f : 0f))
+            using (var b = new LinearGradientBrush(side, A(190, Theme.Bg.R, Theme.Bg.G, Theme.Bg.B), A(0, Theme.Bg.R, Theme.Bg.G, Theme.Bg.B), Rtl ? 180f : 0f))
             {
                 b.Blend = new Blend { Factors = new[] { 0f, 0.35f, 1f, 1f }, Positions = new[] { 0f, 0.4f, 0.72f, 1f } };
                 g.FillRectangle(b, side);
             }
             var bottom = new RectangleF(0, 330, W, 270);
-            using (var b = new LinearGradientBrush(bottom, A(0, 10, 11, 14), A(170, 10, 11, 14), 90f)) g.FillRectangle(b, bottom);
+            using (var b = new LinearGradientBrush(bottom, A(0, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B), A(150, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B), 90f)) g.FillRectangle(b, bottom);
         }
 
         static void Glow(Graphics g, float cx, float cy, float rad, Color c)
@@ -445,7 +459,7 @@ namespace ManualVI
             using (var glow = new GraphicsPath())
             {
                 glow.AddEllipse(cx - 175, cy - 175, 350, 350);
-                using (var pb = new PathGradientBrush(glow) { CenterColor = A(120, 255, 130, 40), SurroundColors = new[] { A(0, 255, 130, 40) } })
+                using (var pb = new PathGradientBrush(glow) { CenterColor = A(120, 255, 96, 110), SurroundColors = new[] { A(0, 255, 96, 110) } })
                     g.FillPath(pb, glow);
             }
             using (var shadow = new SolidBrush(A(70, 0, 0, 0))) g.FillEllipse(shadow, cx - size / 2 + 4, cy - size / 2 + 10, size, size);
@@ -462,13 +476,11 @@ namespace ManualVI
 
         void DrawTopBar(Graphics g)
         {
-            using (var b = new SolidBrush(A(235, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B))) g.FillRectangle(b, 0, 0, W, 60);
+            using (var b = new SolidBrush(A(214, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B))) g.FillRectangle(b, 0, 0, W, 60);
             using (var pen = new Pen(Theme.Line, 1f)) g.DrawLine(pen, 0, 60, W, 60);
 
             var logo = M(20, 13, 34, 34);
-            using (var p = Round(logo, 9))
-            using (var b = new LinearGradientBrush(logo, Theme.Accent2, Theme.Accent, 45f))
-                g.FillPath(b, p);
+            SunFill(g, logo, 10, false, 45f);
             using (var pen = new Pen(Color.White, 2.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 float x = logo.X, y = logo.Y;
@@ -476,30 +488,37 @@ namespace ManualVI
                 g.DrawLine(pen, x + 10, y + 17, x + 24, y + 17);
             }
             using (var kb = new SolidBrush(Theme.OnAccent)) g.FillEllipse(kb, logo.X + 21, logo.Y + 22, 6, 6);
-            Txt(g, "ManualVI", Face(Theme.Heading(false), 22, HeadingStyle(Theme.Heading(false))), Color.White, M(62, 10, 130, 40), 0, false, true);
+            Txt(g, "ManualVI", Face(21, 2), Color.White, M(62, 10, 124, 40), 0, false, true);
 
+            // The pages: one rounded track, the open page lifted out of it over a line of the sunset.
+            var track = M(186, 11, 470, 38);
+            Fill(g, track, 19, A(120, Theme.Panel.R, Theme.Panel.G, Theme.Panel.B));
+            Border(g, track, 19, A(20, 255, 255, 255));
             string[] pages = { "home", "features", "controls", "gauge", "stickers", "liveries" };
             for (int i = 0; i < pages.Length; i++)
             {
                 string id = "tab" + i, pg = pages[i];
-                var r = M(194 + i * 77, 13, 75, 34);
-                if (Hov(id) && page != pg) Fill(g, r, 10, A(16, 255, 255, 255));
-                Txt(g, T("Tab" + i), F(14, page == pg), page == pg ? Color.White : Hov(id) ? Theme.Text : Theme.Muted, r, 1);
-                if (page == pg) Fill(g, new RectangleF(r.X + 18, 56, r.Width - 36, 4), 2, Theme.Accent);
+                var r = M(190 + i * 77, 15, 77, 30);
+                if (page == pg)
+                {
+                    Fill(g, r, 15, A(255, 52, 47, 78));
+                    Border(g, r, 15, A(40, 255, 255, 255));
+                    SunFill(g, new RectangleF(r.X + 24, r.Bottom - 4.5f, r.Width - 48, 3), 1.5f);
+                }
+                else if (Hov(id)) Fill(g, r, 15, A(18, 255, 255, 255));
+                Txt(g, T("Tab" + i), F(13.5f, page == pg), page == pg ? Color.White : Hov(id) ? Theme.Text : Theme.Muted, r, 1);
                 AddHot(id, r, () => { page = pg; });
             }
 
             Color dot; string pill;
             Pill(out dot, out pill);
-            var pr = M(656, 15, 142, 30);
-            Fill(g, pr, 15, Theme.Panel);
-            Border(g, pr, 15, Theme.Line);
+            var pr = M(662, 15, 136, 30);
+            Sheet(g, pr, 15);
             using (var b = new SolidBrush(dot)) g.FillEllipse(b, Rtl ? pr.Right - 22 : pr.X + 14, pr.Y + 11, 8, 8);
             Txt(g, pill, F(13, true), Color.White, new RectangleF(pr.X + (Rtl ? 8 : 28), pr.Y, pr.Width - 36, pr.Height), 0);
 
             var lr = M(806, 15, 64, 30);
-            Fill(g, lr, 15, Hov("lang") ? Theme.PanelHot : Theme.Panel);
-            Border(g, lr, 15, Theme.Line);
+            Sheet(g, lr, 15, Hov("lang"));
             Txt(g, T("Lang"), F(13, false), Color.White, lr, 1);
             AddHot("lang", lr, () => { lang = Rtl ? "en" : "ar"; SaveSettings(); });
 
@@ -520,7 +539,7 @@ namespace ManualVI
 
         void DrawFooter(Graphics g)
         {
-            using (var b = new SolidBrush(A(235, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B))) g.FillRectangle(b, 0, 572, W, 28);
+            using (var b = new SolidBrush(A(214, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B))) g.FillRectangle(b, 0, 572, W, 28);
             using (var pen = new Pen(Theme.Line, 1f)) g.DrawLine(pen, 0, 572, W, 572);
             Txt(g, (larpDir == "" ? "Larp" : RunnerName(larpDir)) + ": " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
             var gr = M(700, 572, 240, 28);
@@ -565,14 +584,12 @@ namespace ManualVI
 
             // How it works, and the folder.
             var info = M(340, 148, 572, 118);
-            Fill(g, info, 12, Theme.Panel);
-            Border(g, info, 12, A(28, 255, 255, 255));
+            Sheet(g, info, 14);
             Txt(g, T("StkHow"), F(13.5f, false), Color.White, M(356, 156, 540, 40), 0, true);
             Txt(g, T("StkWhere"), F(12.5f, false), A(185, 255, 255, 255), M(356, 198, 540, 34), 0, true);
             Txt(g, stkMsg.Length > 0 ? stkMsg : T("StkWhen"), F(12.5f, stkMsg.Length > 0), stkMsg.Length > 0 ? Theme.Good : Theme.Muted, M(356, 234, 380, 24));
             var fb = M(756, 230, 140, 28);
-            Fill(g, fb, 14, Hov("stkdir") ? Theme.Accent : Theme.PanelHot);
-            Border(g, fb, 14, Hov("stkdir") ? Theme.Accent : Theme.FieldLine);
+            if (Hov("stkdir")) SunFill(g, fb, 14); else { Fill(g, fb, 14, Theme.PanelHot); Border(g, fb, 14, Theme.FieldLine); }
             Txt(g, T("StkFolder"), F(12.5f, Hov("stkdir")), Hov("stkdir") ? Theme.OnAccent : Color.White, fb, 1);
             AddHot("stkdir", fb, OpenStickers);
 
@@ -593,7 +610,7 @@ namespace ManualVI
             bool open = file != null || i == count;   // filled, or the next free slot
             var r = M(x, y, 280, 118);
             bool hot = Hov(id) || (hover != null && hover.StartsWith(id + ":"));
-            Fill(g, r, 12, hot && open ? Theme.PanelHot : Theme.Panel);
+            Sheet(g, r, 14, hot && open);
             var glass = M(x + 12, y + 10, 256, 64);
             if (file == null)
             {
@@ -604,11 +621,9 @@ namespace ManualVI
                     Txt(g, "+  " + T("StkAdd"), F(14, true), hot ? Color.White : A(190, 255, 255, 255), glass, 1);
                     AddHot(id, r, () => EditSticker(folder, i, null, null));
                 }
-                Border(g, r, 12, A(20, 255, 255, 255));
                 Txt(g, (folder == "front" ? "F" : "R" + (i + 1)), F(12, false), A(open ? 110 : 60, 255, 255, 255), M(x + 12, y + 82, 60, 26), 0, false, true);
                 return;
             }
-            Border(g, r, 12, A(hot ? 60 : 28, 255, 255, 255));
             using (var p = Round(glass, 8))
             {
                 var keep = g.Clip;
@@ -733,6 +748,40 @@ namespace ManualVI
 
         string LV(string ar, string en) { return Rtl ? ar : en; }
 
+        // The car wearing a livery (written by the editor when it is saved), for its card.
+        Bitmap LiveryCarPicture(LiveryCar car)
+        {
+            string file = Liveries.CarPictureOf(car);
+            if (!File.Exists(file)) return null;
+            string key = car.Name + ":car:" + File.GetLastWriteTimeUtc(file).Ticks;
+            Bitmap b;
+            if (livThumbs.TryGetValue(key, out b)) return b;
+            // (A copy: the file is not kept open.)
+            try { using (var img = Image.FromFile(file)) b = new Bitmap(img); } catch { b = null; }
+            livThumbs[key] = b;
+            return b;
+        }
+
+        bool livPicturesAsked;
+
+        // Liveries saved before the cards showed the car get their pictures now, behind the page.
+        void MakeLiveryPictures(List<LiveryCar> mine)
+        {
+            if (livPicturesAsked) return;
+            livPicturesAsked = true;
+            var todo = mine.FindAll(c => !File.Exists(Liveries.CarPictureOf(c)));
+            if (todo.Count == 0) return;
+            string game = Liveries.GameDir(larpDir);
+            var t = new System.Threading.Thread(() =>
+            {
+                try { if (LiveryEditor.WriteMissingPictures(todo, game) && IsHandleCreated) BeginInvoke((MethodInvoker)Invalidate); }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.Start();
+        }
+
         // A livery's small picture (read once for each saved version of its file).
         Bitmap LiveryThumb(LiveryCar car)
         {
@@ -748,11 +797,10 @@ namespace ManualVI
         {
             Txt(g, T("Tab5"), HF(32), Color.White, M(48, 76, 400, 46));
             var info = M(48, 128, 864, 104);
-            Fill(g, info, 12, Theme.Panel);
-            Border(g, info, 12, A(28, 255, 255, 255));
+            Sheet(g, info, 14);
             string[] steps = {
                 LV("اضغط «تلبيسة جديدة» واختر سيارتك.", "Press \"New livery\" and pick your car."),
-                LV("اختر لون الأساس، وحط صورك ونصوصك على أجزاء السيارة بالماوس، واحفظ.", "Pick the base colour, lay your pictures and texts on the car's parts with the mouse, and save."),
+                LV("صمّم على مجسم السيارة 3D: لفّها بالماوس، والصق صورك ونصوصك عليها مثل الملصقات، واحفظ.", "Design on the 3D car: turn it with the mouse, stick your pictures and texts on it, and save."),
                 LV("في القراج: تجميل ← إبداعات ويلي ← «My Livery» (تلبيستي). أي تغيير يبان بعد تشغيل اللعبة من جديد.", "In the garage: Cosmetics > Willie's Creations > \"My Livery\". A change shows after the game is started again.") };
             for (int i = 0; i < 3; i++)
             {
@@ -763,7 +811,7 @@ namespace ManualVI
             }
 
             var nb = M(48, 244, 200, 38);
-            Fill(g, nb, 19, Hov("livnew") ? Theme.Accent2 : Theme.Accent);
+            SunFill(g, nb, 19, Hov("livnew"));
             Txt(g, LV("＋ تلبيسة جديدة", "+ New livery"), F(14.5f, true), Theme.OnAccent, nb, 1);
             AddHot("livnew", nb, NewLivery);
 
@@ -775,14 +823,15 @@ namespace ManualVI
             if (pages > 1)
             {
                 var prev = M(800, 248, 30, 30); var next = M(882, 248, 30, 30);
-                Fill(g, prev, 15, Hov("livprev") ? Theme.PanelHot : Theme.Panel);
-                Fill(g, next, 15, Hov("livnext") ? Theme.PanelHot : Theme.Panel);
+                Sheet(g, prev, 15, Hov("livprev"));
+                Sheet(g, next, 15, Hov("livnext"));
                 Txt(g, Rtl ? "›" : "‹", F(16, true), Color.White, prev, 1, false, true);
                 Txt(g, Rtl ? "‹" : "›", F(16, true), Color.White, next, 1, false, true);
                 Txt(g, (livPage + 1) + " / " + pages, F(12.5f, false), Theme.Muted, M(830, 248, 52, 30), 1, false, true);
                 AddHot("livprev", prev, () => { livPage--; });
                 AddHot("livnext", next, () => { livPage++; });
             }
+            MakeLiveryPictures(mine);
             for (int i = 0; i < 8 && livPage * 8 + i < mine.Count; i++)
             {
                 var car = mine[livPage * 8 + i];
@@ -790,16 +839,29 @@ namespace ManualVI
                 string id = "liv:" + car.Name;
                 bool hot = Hov(id) || (hover != null && hover.StartsWith(id + ":"));
                 var r = M(x, y, 208, 124);
-                Fill(g, r, 12, hot ? Theme.PanelHot : Theme.Panel);
-                var pic = M(x + 12, y + 12, 100, 100);
-                var thumb = LiveryThumb(car);
-                if (thumb != null) g.DrawImage(thumb, pic); else Fill(g, pic, 6, Theme.Field);
-                Txt(g, car.Shown, FA(13.5f, true), Color.White, M(x + 120, y + 12, 82, 40), 0, true, true);
-                var edit = M(x + 120, y + 58, 78, 26); var del = M(x + 120, y + 88, 78, 26);
-                Fill(g, edit, 13, Hov(id + ":edit") ? Theme.Accent : Theme.Field);
-                Txt(g, LV("عدّلها", "Edit"), F(12.5f, Hov(id + ":edit")), Hov(id + ":edit") ? Theme.OnAccent : Color.White, edit, 1);
-                Fill(g, del, 13, Hov(id + ":del") ? Theme.Bad : Theme.Field);
-                Txt(g, LV("احذفها", "Delete"), F(12.5f, false), Color.White, del, 1);
+                Sheet(g, r, 14, hot);
+                // The car wearing it; for a livery with no such picture (no game files), its flat sheet.
+                var stage = M(x + 6, y + 6, 196, 82);
+                using (var path = Round(stage, 8))
+                using (var b = new LinearGradientBrush(stage, Color.FromArgb(50, 46, 72), Color.FromArgb(16, 14, 26), 90f)) g.FillPath(b, path);
+                var worn = LiveryCarPicture(car);
+                if (worn != null)
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    float pw = stage.Height * worn.Width / worn.Height;
+                    g.DrawImage(worn, stage.X + (stage.Width - pw) / 2, stage.Y, pw, stage.Height);
+                }
+                else
+                {
+                    var thumb = LiveryThumb(car);
+                    if (thumb != null) g.DrawImage(thumb, stage.X + (stage.Width - 74) / 2, stage.Y + 4, 74, 74);
+                }
+                Txt(g, car.Shown, FA(12.5f, true), Color.White, M(x + 12, y + 91, 84, 28), 0, false, true);
+                var edit = M(x + 98, y + 93, 52, 24); var del = M(x + 153, y + 93, 49, 24);
+                if (Hov(id + ":edit")) SunFill(g, edit, 12); else Fill(g, edit, 12, Theme.Field);
+                Txt(g, LV("عدّلها", "Edit"), F(12f, Hov(id + ":edit")), Hov(id + ":edit") ? Theme.OnAccent : Color.White, edit, 1);
+                Fill(g, del, 12, Hov(id + ":del") ? Theme.Bad : Theme.Field);
+                Txt(g, LV("احذفها", "Delete"), F(12f, false), Color.White, del, 1);
                 AddHot(id, r, () => OpenLivery(car));
                 AddHot(id + ":edit", edit, () => OpenLivery(car));
                 AddHot(id + ":del", del, () => { Liveries.Remove(car); livMsg = LV("انحذفت التلبيسة (صورتها في سلة المحذوفات).", "Livery removed (its picture is in the Recycle Bin)."); });
@@ -829,18 +891,25 @@ namespace ManualVI
 
         void DrawHome(Graphics g)
         {
-            var tr = M(42, 92, 560, 90);
+            var tr = M(46, 88, 560, 96);
             using (var path = new GraphicsPath())
             using (var sf = new StringFormat { Alignment = Rtl ? StringAlignment.Far : StringAlignment.Near, LineAlignment = StringAlignment.Center })
-            using (var b = new LinearGradientBrush(tr, Color.White, Theme.Accent2, 0f))
             {
-                path.AddString("ManualVI", new FontFamily(Theme.Heading(false)), (int)HeadingStyle(Theme.Heading(false)), 76, tr, sf);
+                var fam = Theme.Title;
+                path.AddString("ManualVI", fam, (int)(fam.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Regular), 74, tr, sf);
                 using (var shadow = (GraphicsPath)path.Clone())
                 {
                     shadow.Transform(new Matrix(1, 0, 0, 1, 0, 3));
                     using (var sb = new SolidBrush(A(90, 0, 0, 0))) g.FillPath(sb, shadow);
                 }
-                g.FillPath(b, path);
+                // White running into the sunset, across the word itself.
+                var box = path.GetBounds();
+                if (box.Width < 1) box = tr;
+                using (var b = new LinearGradientBrush(box, Color.White, Theme.Pink, 0f))
+                {
+                    b.InterpolationColors = new ColorBlend { Colors = new[] { Color.White, Color.FromArgb(255, 226, 190), Theme.Accent2, Theme.Pink }, Positions = new[] { 0f, 0.42f, 0.74f, 1f } };
+                    g.FillPath(b, path);
+                }
             }
             Txt(g, T("Tagline"), F(15, false), A(235, 255, 255, 255), M(50, 180, 596, 26));
 
@@ -848,8 +917,8 @@ namespace ManualVI
             Fill(g, pr, 15, A(160, 0, 0, 0));
             Border(g, pr, 15, A(30, 255, 255, 255));
             var yr = M(54, 220, 72, 22);
-            Fill(g, yr, 11, Color.FromArgb(255, 196, 48));
-            Txt(g, "manual6", F(12, true), Color.FromArgb(30, 20, 10), yr, 1, false, true);
+            SunFill(g, yr, 11);
+            Txt(g, "manual6", F(12, true), Theme.OnAccent, yr, 1, false, true);
             string inst = InstalledVersion();
             Txt(g, inst == null ? "-" : inst == "" ? T("NotInstalled") : "v" + inst, F(14, false), Color.White, M(134, 216, 130, 30));
 
@@ -867,14 +936,13 @@ namespace ManualVI
         void Card(Graphics g, string id, float x, int glyph, string cap, string title, string sub, bool subLtr, Action act)
         {
             var r = M(x, 424, 194, 112);
-            Fill(g, r, 12, Hov(id) ? Theme.PanelHot : Theme.Panel);
-            Border(g, r, 12, A(Hov(id) ? 60 : 28, 255, 255, 255));
+            Sheet(g, r, 14, Hov(id));
             var tile = M(x + 10, 434, 62, 92);
             Color[][] hues = {
-                new[] { Theme.Accent2, Theme.Accent },
-                new[] { Color.FromArgb(96, 112, 140), Color.FromArgb(58, 70, 96) },
-                new[] { Color.FromArgb(46, 176, 136), Color.FromArgb(28, 120, 110) } };
-            using (var p = Round(tile, 9))
+                new[] { Theme.Accent2, Theme.Pink },
+                new[] { Color.FromArgb(138, 124, 232), Color.FromArgb(78, 64, 160) },
+                new[] { Color.FromArgb(52, 196, 168), Color.FromArgb(24, 120, 128) } };
+            using (var p = Round(tile, 10))
             using (var b = new LinearGradientBrush(tile, hues[glyph][0], hues[glyph][1], 60f))
                 g.FillPath(b, p);
             float cx = tile.X + tile.Width / 2, cy = tile.Y + tile.Height / 2;
@@ -906,18 +974,17 @@ namespace ManualVI
         void DrawPlayPanel(Graphics g)
         {
             var panel = M(664, 316, 272, 220);
-            Fill(g, panel, 16, A(240, Theme.Panel.R, Theme.Panel.G, Theme.Panel.B));
-            Border(g, panel, 16, Theme.Line);
+            Sheet(g, panel, 18);
 
             string label; Action act;
             MainAction(out label, out act);
             var br = M(680, 332, 240, 58);
-            if (busy) Fill(g, br, 10, A(255, 64, 62, 78));
+            if (busy) Fill(g, br, 14, A(255, 64, 60, 88));
             else
             {
-                using (var p = Round(br, 10))
-                using (var b = new LinearGradientBrush(br, Hov("main") ? Color.FromArgb(255, 204, 120) : Theme.Accent2, Hov("main") ? Color.FromArgb(255, 140, 50) : Theme.Accent, 90f))
-                    g.FillPath(b, p);
+                // (A warm light under the button.)
+                Glow(g, br.X + br.Width / 2, br.Bottom - 6, 150, A(Hov("main") ? 70 : 44, 255, 80, 120));
+                SunFill(g, br, 14, Hov("main"));
             }
             Txt(g, busy ? T("BtnBusy") : label, HF(21), busy ? A(200, 255, 255, 255) : Theme.OnAccent, br, 1);
             if (!busy) AddHot("main", br, act);
@@ -946,7 +1013,8 @@ namespace ManualVI
                 AddHot("remove", rr, UninstallMod);
             }
 
-            using (var pen = new Pen(A(34, 255, 255, 255), 1f)) g.DrawLine(pen, 680, 442, 920, 442);
+            var rule = M(680, 442, 240, 1);
+            using (var pen = new Pen(A(34, 255, 255, 255), 1f)) g.DrawLine(pen, rule.X, 442, rule.Right, 442);
             Txt(g, T("LblApp"), F(12, false), A(150, 255, 255, 255), M(680, 454, 120, 18));
             Txt(g, AppVersion, F(18, true), Color.White, M(680, 474, 120, 30), 0, false, true);
             Txt(g, T("LblLatest"), F(12, false), A(150, 255, 255, 255), M(800, 454, 120, 18));
@@ -962,8 +1030,7 @@ namespace ManualVI
             {
                 float x = 48 + (i % 3) * 292, y = 138 + (i / 3) * 84;
                 var r = M(x, y, 280, 76);
-                Fill(g, r, 12, Theme.Panel);
-                Border(g, r, 12, A(28, 255, 255, 255));
+                Sheet(g, r, 14);
                 using (var p = Round(M(x + 11, y + 14, 4, 48), 2))
                 using (var b = new LinearGradientBrush(M(x + 11, y + 14, 4, 48), Theme.Accent, Theme.Accent2, 90f))
                     g.FillPath(b, p);
@@ -987,8 +1054,7 @@ namespace ManualVI
             {
                 float y = 160 + i * 64;
                 var r = M(48, y, 620, 56);
-                Fill(g, r, 12, Theme.Panel);
-                Border(g, r, 12, A(28, 255, 255, 255));
+                Sheet(g, r, 14);
                 var k1 = M(64, y + 12, 110, 32);
                 Fill(g, k1, 8, Theme.PanelHot);
                 Border(g, k1, 8, Theme.FieldLine);
@@ -1029,8 +1095,7 @@ namespace ManualVI
 
         void Chip(Graphics g, string id, RectangleF r, string text, bool on, Action a)
         {
-            Fill(g, r, 10, on ? Theme.Accent : Hov(id) ? Theme.PanelHot : Theme.Panel);
-            if (!on) Border(g, r, 10, Theme.Line);
+            if (on) SunFill(g, r, 12); else Sheet(g, r, 12, Hov(id));
             Txt(g, text, F(14, on), on ? Theme.OnAccent : Color.White, r, 1);
             AddHot(id, r, a);
         }
@@ -1042,10 +1107,11 @@ namespace ManualVI
             Fill(g, track, 3, A(40, 255, 255, 255));
             float share = Clamp((value - lo) / (hi - lo), 0, 1);
             using (var p = Round(new RectangleF(track.X, track.Y, track.Width * share, 6), 3))
-            using (var b = new LinearGradientBrush(track, Theme.Accent, Theme.Accent2, 0f))
+            using (var b = Theme.Sun(track))
                 if (share > 0.01f) g.FillPath(b, p);
             float kx = track.X + track.Width * share;
             using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, kx - 9, y - 6, 18, 18);
+            using (var pen = new Pen(Theme.Accent, 2.4f)) g.DrawEllipse(pen, kx - 6, y - 3, 12, 12);
             var hit = new RectangleF(track.X - 10, y - 12, track.Width + 20, 30);
             AddDrag(id, hit, q => { set(lo + (hi - lo) * Clamp((q.X - track.X) / track.Width, 0, 1)); });
         }
@@ -1058,8 +1124,8 @@ namespace ManualVI
 
             // Preview.
             var pv = M(48, 140, 470, 276);
-            Fill(g, pv, 14, A(150, 10, 10, 16));
-            Border(g, pv, 14, A(30, 255, 255, 255));
+            Fill(g, pv, 16, A(150, 8, 7, 14));
+            Border(g, pv, 16, A(30, 255, 255, 255));
             float fit = Math.Min((pv.Width - 30) / ls.Width, (pv.Height - 24) / ls.Height);
             fit = Math.Min(fit, 1.15f);
             GaugeAt(g, demo, pv.X + (pv.Width - ls.Width * fit) / 2, pv.Y + (pv.Height - ls.Height * fit) / 2, fit, gauge.Opacity);
@@ -1070,7 +1136,7 @@ namespace ManualVI
             float sw = 200, sh = sw * scr.Height / scr.Width;
             var mini = M(48, 452, sw, sh);
             using (var p = Round(mini, 6))
-            using (var b = new LinearGradientBrush(mini, Color.FromArgb(64, 70, 84), Color.FromArgb(26, 28, 36), 60f))
+            using (var b = new LinearGradientBrush(mini, Color.FromArgb(70, 64, 100), Color.FromArgb(26, 23, 40), 60f))
                 g.FillPath(b, p);
             Border(g, mini, 6, A(90, 255, 255, 255));
             float px = scale * gauge.Size, gw = ls.Width * px, gh = ls.Height * px; // the gauge on the real screen, pixels

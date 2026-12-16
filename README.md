@@ -24,11 +24,12 @@
 اكتب نص (عربي أو إنجليزي) وتختار خطه ولونه (وتقدر تضيف خطوطك)، أو اسحب صورة من ملفاتك على الخانة. في اللعبة تلقاها في
 الكراج: Cosmetics ← Decals ← Front Window Custom أو Rear Window Custom، وتبان بعد ما تشغّل اللعبة من جديد.
 
-في صفحة **تلبيساتي** تسوي تلبيسة (livery) كاملة لسيارتك: اضغط "تلبيسة جديدة" واختر السيارة (101 سيارة)، اختر لون
-الأساس أو حط صورة كاملة، وبعدها حط صورك ونصوصك فوقها بالماوس: اسحب للتحريك، وعجلة الماوس للتكبير، وتقدر تدوّر
-وتعكس وتنسخ. المحرر يوريك تلبيسة اللعبة نفسها كدليل يبيّن لك وين كل جزء من السيارة (الأبواب، الكبوت، السقف)، وفيه
-"شبكة تجربة" بأرقام وحروف: احفظها وشوف في اللعبة أي خانة تجي على أي جزء. في اللعبة تلقاها في الكراج:
-Cosmetics ← Willie's Creations ← My Livery، وأي تغيير يبان بعد ما تشغّل اللعبة من جديد.
+في صفحة **تلبيساتي** تسوي تلبيسة (livery) كاملة لسيارتك على مجسمها 3D: اضغط "تلبيسة جديدة" واختر السيارة
+(101 سيارة)، لفّها بالماوس، واختر لون الخلفية، وبعدها أضف صورك ونصوصك وأشكال جاهزة (خطوط سباق، سهم، نجمة...)
+عليها مثل الملصقات: اسحب العنصر للتحريك، وعجلة الماوس للتكبير، وتقدر تدوّره وتعكسه وتنسخه للجهة الثانية من
+السيارة. فيه رجوع وتقديم (Ctrl+Z و Ctrl+Y)، والتصميم ينحفظ بعناصره: تفتح التلبيسة بعدين وتعدّل أي ملصق أو نص فيها.
+اللي يبي يرسم التلبيسة كصورة كاملة يلقى اللوحة المفرودة والدليل وشبكة التجربة تحت "خيارات متقدمة". في اللعبة تلقاها
+في الكراج: Cosmetics ← Willie's Creations ← My Livery، وأي تغيير يبان بعد ما تشغّل اللعبة من جديد.
 
 إذا ويندوز طلع لك "Windows protected your PC" اضغط **More info** وبعدها **Run anyway** (البرنامج مو موقّع).
 
@@ -137,6 +138,9 @@ Cosmetics ← Willie's Creations ← My Livery، وأي تغيير يبان بع
 كل الحقوق محفوظة © 2026 Lqpv (شوف ملف `LICENSE`). مسموح تنزّل الإصدارات الرسمية من هنا وتستخدمها مجاناً لنفسك.
 ممنوع تعيد نشره أو ترفعه في مكان ثاني أو تبيعه أو تنشر نسخة معدّلة منه بدون إذن.
 
+خط البرنامج هو IBM Plex Sans Arabic (حقوقه لشركة IBM)، وهو برخصة SIL Open Font License 1.1: شوف
+`app/fonts/OFL.txt`.
+
 </div>
 
 ## English
@@ -161,12 +165,13 @@ rear window. Click a slot and pick a picture, or type a text (any language) and 
 your own fonts), or drag a picture from your files onto a slot. In the game they are in the garage: Cosmetics >
 Decals > Front Window Custom or Rear Window Custom, and show after you start the game again.
 
-On its **Liveries** page you make a whole livery for your car: press "New livery" and pick the car (101 cars), pick a
-base colour or a whole picture, then put your pictures and texts on it with the mouse: drag to move, the wheel to
-size, and you can turn, mirror and copy them. The editor shows the game's own livery as a guide to where each part
-of the car is (doors, bonnet, roof), and has a lettered "test grid": save it and see in the game which cell lands on
-which part. In the game it is in the garage: Cosmetics > Willie's Creations > My Livery, and a change shows after you
-start the game again.
+On its **Liveries** page you make a whole livery for your car on its 3D body: press "New livery" and pick the car
+(101 cars), turn it with the mouse, pick a background colour, then add your pictures, texts and ready shapes (racing
+stripes, an arrow, a star...) to it like stickers: drag an item to move it, the wheel to size it, and you can turn it,
+mirror it and copy it to the car's other side. There is undo and redo (Ctrl+Z, Ctrl+Y), and the design is kept with
+its items: open the livery later and change any sticker or text in it. Those who draw a livery as one whole picture
+find the flat sheet, the guide and the test grid under "Advanced". In the game it is in the garage: Cosmetics >
+Willie's Creations > My Livery, and a change shows after you start the game again.
 
 If Windows shows "Windows protected your PC", press **More info**, then **Run anyway** (the app is not signed).
 
@@ -303,3 +308,6 @@ copy target\release\manual6.dll package\
 
 All rights reserved, © 2026 Lqpv (see `LICENSE`). Free to download from here and use for yourself; no
 redistributing, re-uploading, selling or publishing modified versions without permission.
+
+The app's typeface is IBM Plex Sans Arabic (© IBM Corp.), under the SIL Open Font License 1.1: see
+`app/fonts/OFL.txt`.

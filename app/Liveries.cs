@@ -173,6 +173,10 @@ namespace ManualVI
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManualVI", "liveries"); } }
         public static string CacheDir { get { return Path.Combine(Dir, "cache"); } }
         public static string PngOf(LiveryCar car) { return Path.Combine(Dir, car.Name + ".png"); }
+        // The car drawn wearing the livery, for the liveries page (made when the livery is saved with the 3D view on).
+        public static string CarPictureOf(LiveryCar car) { return Path.Combine(CacheDir, car.Name + ".car.png"); }
+        // Where a car's design is kept (its items, still apart), so it can be opened and changed again.
+        public static string DesignDir(LiveryCar car) { return Path.Combine(Dir, "design", car.Name); }
         public static bool Has(LiveryCar car) { return File.Exists(PngOf(car)) && File.Exists(Path.Combine(CacheDir, car.Name + ".rgba")); }
         public static List<LiveryCar> Mine() { return Cars.Where(Has).ToList(); }
 
@@ -343,6 +347,8 @@ namespace ManualVI
             try
             {
                 StickerEditor.Recycle(PngOf(car));
+                if (File.Exists(CarPictureOf(car))) File.Delete(CarPictureOf(car));
+                if (Directory.Exists(DesignDir(car))) Directory.Delete(DesignDir(car), true);
                 if (Directory.Exists(CacheDir))
                     foreach (var f in Directory.GetFiles(CacheDir, car.Name + ".*"))
                     {
