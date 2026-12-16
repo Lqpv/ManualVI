@@ -36,8 +36,8 @@ const ZLIB: u64 = 1;
 const BCPACK: u64 = 0xf << 1;
 const MEMORY_SOURCE: u64 = 1 << 22;
 
-/// Where a picture's blocks lie in its texture: the GPU's 4 KB "standard" tiles (larp's addrlib layout,
-/// checked block by block against it).
+/// Where a picture's blocks lie in its texture: the GPU's "standard" tiles (4 KB tiles as larp's addrlib
+/// lays them out, checked block by block against it; 64 KB tiles as the game's own big textures decode).
 pub(crate) struct Shape {
     /// Picture size in pixels.
     w: u32,
@@ -51,6 +51,8 @@ pub(crate) struct Shape {
     mips: &'static [(u32, u32, Option<(u32, u32)>)],
     /// The whole texture's bytes.
     size: usize,
+    /// A block's bytes: 16 (BC7) or 8 (BC1).
+    block: u32,
 }
 
 impl Shape {
@@ -69,15 +71,15 @@ impl Shape {
         o
     }
 
-    /// Byte offset of block (`bx`, `by`) of mip `mip` (16-byte blocks).
+    /// Byte offset of block (`bx`, `by`) of mip `mip`.
     pub(crate) fn offset(&self, mip: usize, bx: u32, by: u32) -> usize {
         let (at, pitch, tail) = self.mips[mip];
         match tail {
-            Some((tx, ty)) => self.swizzle(bx + tx, by + ty) as usize * 16,
+            Some((tx, ty)) => (self.swizzle(bx + tx, by + ty) * self.block) as usize,
             None => {
                 let tiles_x = pitch.div_ceil(self.tw);
                 let tile = (by / self.th) * tiles_x + bx / self.tw;
-                at as usize + tile as usize * 4096 + self.swizzle(bx % self.tw, by % self.th) as usize * 16
+                (at + tile * self.tw * self.th * self.block + self.swizzle(bx % self.tw, by % self.th) * self.block) as usize
             }
         }
     }
@@ -93,8 +95,63 @@ static STRIP: Shape = Shape {
     ybits: &[1, 2, 16, 64],
     mips: &[(0x4000, 64, None), (0x2000, 32, None), (0x1000, 16, None), (0, 8, Some((8, 0))), (0, 4, Some((4, 8)))],
     size: 0x8000,
+    block: 16,
 };
 
+
+/// BC7 2048x2048, 10 mips, in 64 KB tiles: a car's livery sheet ([`super::livery`]). The block order in a
+/// tile, from the lowest address bit: x0 y0 x1 y1 y2 x2 y3 x3 y4 x4 y5 x5 (found on the game's own sheets,
+/// which decode cleanly with it, the six small mips in the first tile too). Kept with its test for the cars
+/// whose own picture is BC7, which the liveries do not cover yet.
+#[cfg(test)]
+pub(crate) static SHEET: Shape = Shape {
+    w: 2048,
+    h: 2048,
+    tw: 64,
+    th: 64,
+    xbits: &[1, 4, 32, 128, 512, 2048],
+    ybits: &[2, 8, 16, 64, 256, 1024],
+    mips: &[
+        (0x16_0000, 512, None),
+        (0x6_0000, 256, None),
+        (0x2_0000, 128, None),
+        (0x1_0000, 64, None),
+        (0, 32, Some((32, 0))),
+        (0, 16, Some((0, 32))),
+        (0, 8, Some((16, 0))),
+        (0, 4, Some((0, 16))),
+        (0, 2, Some((8, 0))),
+        (0, 1, Some((4, 8))),
+    ],
+    size: 0x56_0000,
+    block: 16,
+};
+
+/// BC1 2048x2048, 10 mips, in 64 KB tiles (128x64 blocks): a car's full-colour livery picture. The block
+/// order in a tile, from the lowest address bit: x0 y0 x1 x2 y1 y2 x3 y3 x4 y4 x5 y5 x6 (the game's own
+/// pictures decode cleanly with it, and it puts the seven small mips where the GPU's layout has them).
+pub(crate) static PICTURE: Shape = Shape {
+    w: 2048,
+    h: 2048,
+    tw: 128,
+    th: 64,
+    xbits: &[1, 4, 8, 64, 256, 1024, 4096],
+    ybits: &[2, 16, 32, 128, 512, 2048],
+    mips: &[
+        (0xb_0000, 512, None),
+        (0x3_0000, 256, None),
+        (0x1_0000, 128, None),
+        (0, 64, Some((64, 0))),
+        (0, 32, Some((0, 32))),
+        (0, 16, Some((32, 0))),
+        (0, 8, Some((0, 16))),
+        (0, 4, Some((16, 0))),
+        (0, 2, Some((8, 8))),
+        (0, 1, Some((0, 12))),
+    ],
+    size: 0x2b_0000,
+    block: 8,
+};
 
 /// A sticker kept for the user's pictures (GTA VI Xbox 1.0.2.1).
 pub(crate) struct Slot {
@@ -226,6 +283,7 @@ fn worker(image: usize) {
             Some(_) => {}
         }
         refresh(&mut seen);
+        super::livery::refresh();
         let ready = READY.lock().map(|r| *r).unwrap_or([None; N]);
         for (i, r) in ready.iter().enumerate() {
             if r.is_some() && COLOURED[i].load(Relaxed) < LOOK_TRIES {
@@ -237,7 +295,7 @@ fn worker(image: usize) {
 }
 
 /// A text object of the game's for `text` (kept for good).
-fn text_object(text: &str) -> &'static [u64; 2] {
+pub(crate) fn text_object(text: &str) -> &'static [u64; 2] {
     let mut chars = text.as_bytes().to_vec();
     chars.retain(|&c| c != 0);
     chars.push(0);
@@ -654,9 +712,17 @@ unsafe extern "system" fn enqueue(queue: usize, request: *const u8) {
         #[cfg(feature = "shop-diag")]
         super::ds_diag::request(request);
         if options & MEMORY_SOURCE == 0 && options & (ZLIB | BCPACK) != 0 {
-            if let Some((i, place)) = ours(offset, compressed, size) {
-                let tex = READY.lock().ok().and_then(|r| r[i]);
-                if let Some(tex) = tex.filter(|t| place as usize + size as usize <= t.len()) {
+            // Ours: a sticker slot's piece, or a livery sheet's.
+            #[allow(unused_mut)]
+            let mut found: Option<(&'static str, u32, &'static [u8])> = ours(offset, compressed, size)
+                .and_then(|(i, place)| READY.lock().ok().and_then(|r| r[i]).map(|tex| (SLOTS[i].slot, place, tex)))
+                .or_else(|| super::livery::piece(offset, compressed, size));
+            #[cfg(feature = "shop-diag")]
+            if let Some(bytes) = super::ds_diag::swap(offset, size) {
+                found = Some(("test", 0, bytes));
+            }
+            if let Some((slot, place, tex)) = found {
+                if place as usize + size as usize <= tex.len() {
                     let mut copy = [0u8; 0x48];
                     // SAFETY: as above; the runner copies the request when it is enqueued.
                     unsafe { std::ptr::copy_nonoverlapping(request, copy.as_mut_ptr(), 0x48) };
@@ -668,7 +734,7 @@ unsafe extern "system" fn enqueue(queue: usize, request: *const u8) {
                     copy[0x34..0x38].copy_from_slice(&0u32.to_le_bytes());
                     let n = SERVED.fetch_add(1, Relaxed);
                     if n < 64 {
-                        tracing::info!(slot = SLOTS[i].slot, place, size, "stickers: a piece of the user's picture");
+                        tracing::info!(slot, place, size, "stickers: a piece of the user's picture");
                     }
                     // SAFETY: the original slot, with our copy (kept on this stack for the call).
                     unsafe { std::mem::transmute::<usize, Enqueue>(original)(queue, copy.as_ptr()) };
@@ -768,7 +834,11 @@ pub(crate) fn build(shape: &Shape, rgba: &[u8]) -> Vec<u8> {
                     p.copy_from_slice(&level[(y * w + x) * 4..(y * w + x) * 4 + 4]);
                 }
                 let at = shape.offset(mip, bx as u32, by as u32);
-                out[at..at + 16].copy_from_slice(&bc7(&px));
+                if shape.block == 8 {
+                    out[at..at + 8].copy_from_slice(&bc1(&px));
+                } else {
+                    out[at..at + 16].copy_from_slice(&bc7(&px));
+                }
             }
         }
         if mip + 1 < shape.mips.len() {
@@ -858,6 +928,51 @@ fn ends(px: &[[i32; 4]], channels: usize) -> ([i32; 4], [i32; 4]) {
 
 fn dist(a: &[i32], b: &[i32]) -> i32 {
     a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum()
+}
+
+/// One BC1 block: two 5:6:5 colours and 2-bit indices. All opaque: four colours on the line. With clear
+/// pixels (alpha under half): three colours, the fourth index clear.
+pub(crate) fn bc1(px: &[[u8; 4]; 16]) -> [u8; 8] {
+    let solid: Vec<[i32; 4]> = px.iter().filter(|p| p[3] >= 128).map(|p| [i32::from(p[0]), i32::from(p[1]), i32::from(p[2]), 255]).collect();
+    if solid.is_empty() {
+        return [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
+    }
+    let clear = solid.len() < 16;
+    let (a, b) = ends(&solid, 3);
+    let pack = |e: [i32; 4]| (((e[0] * 31 + 127) / 255) << 11 | ((e[1] * 63 + 127) / 255) << 5 | ((e[2] * 31 + 127) / 255)) as u16;
+    let (mut c0, mut c1) = (pack(a), pack(b));
+    // Four colours while the first is the greater; three and a clear one otherwise.
+    if (c0 < c1) != clear {
+        std::mem::swap(&mut c0, &mut c1);
+    }
+    let wide = |c: u16| {
+        let (r, g, b) = (i32::from(c >> 11), i32::from(c >> 5 & 63), i32::from(c & 31));
+        [r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2]
+    };
+    let (e0, e1) = (wide(c0), wide(c1));
+    let mix = |x: i32, y: i32| if c0 > c1 { [(2 * x + y) / 3, (x + 2 * y) / 3] } else { [(x + y) / 2, 0] };
+    let mut palette = [e0, e1, [0; 3], [0; 3]];
+    for c in 0..3 {
+        let m = mix(e0[c], e1[c]);
+        palette[2][c] = m[0];
+        palette[3][c] = m[1];
+    }
+    let colours = if c0 > c1 { 4 } else { 3 };
+    let mut bits = 0u32;
+    for (k, p) in px.iter().enumerate() {
+        let i = if p[3] < 128 {
+            3
+        } else {
+            let v = [i32::from(p[0]), i32::from(p[1]), i32::from(p[2])];
+            (0..colours).min_by_key(|&i| dist(&v, &palette[i])).unwrap_or(0) as u32
+        };
+        bits |= i << (2 * k);
+    }
+    let mut out = [0u8; 8];
+    out[0..2].copy_from_slice(&c0.to_le_bytes());
+    out[2..4].copy_from_slice(&c1.to_le_bytes());
+    out[4..8].copy_from_slice(&bits.to_le_bytes());
+    out
 }
 
 /// One BC7 block: mode 6 (RGBA together, 16 levels) where alpha is even, else mode 5 (colour and alpha
@@ -1090,6 +1205,107 @@ mod tests {
     }
 
     #[test]
+    fn sheet_layout_is_the_games() {
+        // The small mips' places in the first tile (as the GPU's layout has them), and the big ones' tiles.
+        assert_eq!(SHEET.offset(9, 0, 0), 1536);
+        assert_eq!(SHEET.offset(8, 0, 0), 2048);
+        assert_eq!(SHEET.offset(7, 0, 0), 4096);
+        assert_eq!(SHEET.offset(6, 0, 0), 8192);
+        assert_eq!(SHEET.offset(5, 0, 0), 16384);
+        assert_eq!(SHEET.offset(4, 0, 0), 32768);
+        assert_eq!(SHEET.offset(3, 0, 0), 0x1_0000);
+        assert_eq!(SHEET.offset(0, 1, 0), 0x16_0000 + 16);
+        assert_eq!(SHEET.offset(0, 0, 1), 0x16_0000 + 32);
+        assert_eq!(SHEET.offset(0, 64, 0), 0x17_0000);
+        assert_eq!(SHEET.offset(0, 0, 64), 0x16_0000 + 8 * 0x1_0000);
+        assert_eq!(SHEET.offset(0, 511, 511), SHEET.size - 16);
+        // Every block of every mip has its own place.
+        let mut used = vec![false; SHEET.size / 16];
+        let mut n = 512u32;
+        for mip in 0..10 {
+            for y in 0..n {
+                for x in 0..n {
+                    let at = SHEET.offset(mip, x, y) / 16;
+                    assert!(!used[at], "mip {mip} block {x},{y}");
+                    used[at] = true;
+                }
+            }
+            n = (n / 2).max(1);
+        }
+    }
+
+    #[test]
+    fn picture_layout_is_the_games() {
+        // The small mips' places in the first tile, as the GPU's layout has them.
+        for (mip, at) in [(3, 32768), (4, 16384), (5, 8192), (6, 4096), (7, 2048), (8, 1536), (9, 1280)] {
+            assert_eq!(PICTURE.offset(mip, 0, 0), at, "mip {mip}");
+        }
+        assert_eq!(PICTURE.offset(2, 0, 0), 0x1_0000);
+        assert_eq!(PICTURE.offset(2, 0, 64), 0x2_0000);
+        assert_eq!(PICTURE.offset(0, 128, 0), 0xc_0000);
+        assert_eq!(PICTURE.offset(0, 511, 511), PICTURE.size - 8);
+        let mut used = vec![false; PICTURE.size / 8];
+        let mut n = 512u32;
+        for mip in 0..10 {
+            for y in 0..n {
+                for x in 0..n {
+                    let at = PICTURE.offset(mip, x, y) / 8;
+                    assert!(!used[at], "mip {mip} block {x},{y}");
+                    used[at] = true;
+                }
+            }
+            n = (n / 2).max(1);
+        }
+    }
+
+    fn bc1_decode(b: &[u8; 8]) -> [[i32; 4]; 16] {
+        let (c0, c1) = (u16::from_le_bytes([b[0], b[1]]), u16::from_le_bytes([b[2], b[3]]));
+        let wide = |c: u16| {
+            let (r, g, b) = (i32::from(c >> 11), i32::from(c >> 5 & 63), i32::from(c & 31));
+            [r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2, 255]
+        };
+        let (e0, e1) = (wide(c0), wide(c1));
+        let mut palette = [e0, e1, [0, 0, 0, 255], [0, 0, 0, 255]];
+        for c in 0..3 {
+            if c0 > c1 {
+                palette[2][c] = (2 * e0[c] + e1[c]) / 3;
+                palette[3][c] = (e0[c] + 2 * e1[c]) / 3;
+            } else {
+                palette[2][c] = (e0[c] + e1[c]) / 2;
+                palette[3] = [0, 0, 0, 0];
+            }
+        }
+        let bits = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+        std::array::from_fn(|k| palette[(bits >> (2 * k) & 3) as usize])
+    }
+
+    #[test]
+    fn bc1_keeps_the_colours_close() {
+        for seed in 0..200 {
+            let mut px = sample(seed);
+            for p in px.iter_mut() {
+                p[3] = 255;
+            }
+            let got = bc1_decode(&bc1(&px));
+            for (p, g) in px.iter().zip(&got) {
+                assert_eq!(g[3], 255, "seed {seed}");
+                for c in 0..3 {
+                    assert!((i32::from(p[c]) - g[c]).abs() <= 40, "seed {seed}: {p:?} -> {g:?}");
+                }
+            }
+        }
+        // One colour, and clear pixels kept clear.
+        let flat = [[200u8, 40, 90, 255]; 16];
+        assert!(bc1_decode(&bc1(&flat)).iter().all(|g| (g[0] - 200).abs() <= 8 && (g[1] - 40).abs() <= 4 && (g[2] - 90).abs() <= 8 && g[3] == 255));
+        let mut holes = flat;
+        holes[3][3] = 0;
+        holes[9][3] = 0;
+        let got = bc1_decode(&bc1(&holes));
+        assert!(got.iter().enumerate().all(|(k, g)| (g[3] == 0) == (k == 3 || k == 9)));
+        assert_eq!(bc1(&[[0u8; 4]; 16])[4..8], [0xff; 4]);
+    }
+
+    #[test]
     fn pieces_are_found() {
         assert_eq!(ours(0x2c13_d200, 0x11b6, 0x4000), Some((1, 0x4000)));
         assert_eq!(ours(0x2c13_d200, 0x1200, 0x4000), Some((1, 0x4000)));
@@ -1112,5 +1328,10 @@ mod tests {
 fn build_a_file() {
     let (Some(i), Some(o)) = (std::env::var_os("STICKER_IN"), std::env::var_os("STICKER_OUT")) else { return };
     let rgba = std::fs::read(i).unwrap();
-    std::fs::write(o, build(&STRIP, &rgba)).unwrap();
+    let shape = match std::env::var("STICKER_SHEET").as_deref() {
+        Ok("bc1") => &PICTURE,
+        Ok(_) => &SHEET,
+        Err(_) => &STRIP,
+    };
+    std::fs::write(o, build(shape, &rgba)).unwrap();
 }

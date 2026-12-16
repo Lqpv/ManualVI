@@ -1,8 +1,10 @@
 //! Ride height, set from a row of its own in the garage: "Suspensions", under "Wheel Kits"; and the wheel
 //! position (each axle moved forward or back, for a car whose body was swapped), from the row under it,
 //! "Wheel Position", made the same way: its own category ([`AXLE_CATEGORY`]) and two more carriers
-//! ([`AXLE_CARRIERS`]: front, rear). The tab is given both rows by a node of four ([`FOUR_ROWS`]). How an
-//! axle is moved: see [`axles`].
+//! ([`AXLE_CARRIERS`]: front, rear). How an axle is moved: see [`axles`]. Two more rows come with that one,
+//! made the same way: "Camber" (the wheels' tilt) and "Wheel Spacing" (how far out the wheels sit), each
+//! with a front and a rear entry; what they do to the car is in `camber.rs`. The tab is given its rows by a
+//! node of the game's with as many ([`THREE_ROWS`] to [`SIX_ROWS`]).
 //!
 //! The garage's rows are a tree of the game's data, read by its script through one native ([`TREE`]: menu,
 //! path of keys, 0 -> the node's children, each a key, a kind and flags). The script is given one more
@@ -79,12 +81,40 @@ const AXLE_ROW: u32 = 0x2c5d_7b43;
 pub(crate) const AXLE_CATEGORY: u32 = 0x5f26_c77e;
 pub(crate) const AXLE_CARRIERS: [u32; 2] = [0x095e_8d18, 0xbf72_df59];
 const AXLE_ITEMS: [u32; 2] = [0x5c45_abcd, 0xb5d0_d556];
-/// Every entry of both rows (0..3 the heights', 3..5 the wheel position's), and their shop items.
-const ENTRIES: [u32; 5] = [CARRIERS[0], CARRIERS[1], CARRIERS[2], AXLE_CARRIERS[0], AXLE_CARRIERS[1]];
-const ENTRY_ITEMS: [u32; 5] = [CARRIER_ITEMS[0], CARRIER_ITEMS[1], CARRIER_ITEMS[2], AXLE_ITEMS[0], AXLE_ITEMS[1]];
+/// The "Camber" and "Wheel Spacing" rows under those (`MENU_CAMBER`, `MENU_WHEEL_SPACING`), made the same
+/// way: each its category and two more such wheel kits (front, rear) with their shop items. What they do
+/// to the car: `camber.rs`. They are on and off with the wheel position's row.
+const CAMBER_ROW: u32 = 0xd6e9_b218;
+pub(crate) const CAMBER_CATEGORY: u32 = 0xe5ad_0c26;
+pub(crate) const CAMBER_CARRIERS: [u32; 2] = [0x19d1_677f, 0xa383_4837];
+const CAMBER_ITEMS: [u32; 2] = [0x5169_ee60, 0x943e_26f9];
+const SPACE_ROW: u32 = 0x83aa_7def;
+pub(crate) const SPACE_CATEGORY: u32 = 0x8d64_8da9;
+pub(crate) const SPACE_CARRIERS: [u32; 2] = [0xc446_1c66, 0x7b8b_89a1];
+const SPACE_ITEMS: [u32; 2] = [0x0708_c65d, 0xe9c1_877e];
+/// Every entry of the rows (0..3 the heights', 3..5 the wheel position's, 5..7 the camber's, 7..9 the
+/// spacing's), and their shop items.
+const ENTRIES: [u32; 9] = [
+    CARRIERS[0], CARRIERS[1], CARRIERS[2], AXLE_CARRIERS[0], AXLE_CARRIERS[1],
+    CAMBER_CARRIERS[0], CAMBER_CARRIERS[1], SPACE_CARRIERS[0], SPACE_CARRIERS[1],
+];
+const ENTRY_ITEMS: [u32; 9] = [
+    CARRIER_ITEMS[0], CARRIER_ITEMS[1], CARRIER_ITEMS[2], AXLE_ITEMS[0], AXLE_ITEMS[1],
+    CAMBER_ITEMS[0], CAMBER_ITEMS[1], SPACE_ITEMS[0], SPACE_ITEMS[1],
+];
+/// Our rows, each with its category, in the order the tab shows them.
+const ROWS: [(u32, u32); 4] = [(ROW, CATEGORY), (AXLE_ROW, AXLE_CATEGORY), (CAMBER_ROW, CAMBER_CATEGORY), (SPACE_ROW, SPACE_CATEGORY)];
 /// The category of a row of ours.
 fn category_of(row: u32) -> u32 {
-    if row == AXLE_ROW { AXLE_CATEGORY } else { CATEGORY }
+    ROWS.iter().find(|r| r.0 == row).map_or(CATEGORY, |r| r.1)
+}
+/// Whether a category is one of our rows'.
+pub(crate) fn is_category(category: u32) -> bool {
+    ROWS.iter().any(|r| r.1 == category)
+}
+/// Whether a row of ours is on: the heights' by its own switch, the others by the wheel position's.
+fn row_on(row: u32) -> bool {
+    if row == ROW { HEIGHT_ON.load(Relaxed) } else { AXLES_ON.load(Relaxed) }
 }
 /// The garage's menu for cars, its lobby, the "Pro Builds" tab and the "Wheel Kits" row; a node with three
 /// rows (the lobby, "Cosmetics", "Underglow"), whose answer is made the tab's.
@@ -92,10 +122,12 @@ pub(crate) const MENU: u32 = 0x497f_3bbe;
 pub(crate) const LOBBY: u32 = 0x3cce_b8f5;
 const PRO_BUILDS: u32 = 0x0169_856b;
 const WHEEL_KITS: u32 = 0xe135_1513;
-/// Nodes with three rows (the lobby, "Cosmetics", "Underglow") and four (in "Bodywork"), whose answer is
-/// made the tab's: its two rows and ours (one or both, as the menu has them on).
+/// Nodes with three rows (the lobby, "Cosmetics", "Underglow"), four and six (in "Bodywork") and five (in
+/// "Interior"), whose answer is made the tab's: its two rows and ours (those the menu has on).
 const THREE_ROWS: [u32; 3] = [LOBBY, 0xe7ff_feee, 0xd37a_1f45];
 const FOUR_ROWS: [u32; 3] = [LOBBY, 0xbb56_efe1, 0x8f1b_641f];
+const FIVE_ROWS: [u32; 3] = [LOBBY, 0xa38d_597f, 0x000c_0b84];
+const SIX_ROWS: [u32; 3] = [LOBBY, 0xbb56_efe1, 0x17ea_1263];
 /// The two rows on (the mod's menu: `height=0` / `wheelpos=0` in menu.ini turn them off). Off, the row is
 /// not offered and the car is brought back to its own figures.
 static HEIGHT_ON: AtomicBool = AtomicBool::new(true);
@@ -110,13 +142,12 @@ pub(crate) fn set_on(height: bool, axles: bool) {
 /// The entries the garage is given among the wheel kits (those of the rows on), or those of one of our
 /// categories.
 pub(crate) fn entries_for(asked: u32) -> Vec<u32> {
-    let (height, axles) = (HEIGHT_ON.load(Relaxed), AXLES_ON.load(Relaxed));
+    let lists: [(u32, &[u32]); 4] = [(ROW, &CARRIERS), (AXLE_ROW, &AXLE_CARRIERS), (CAMBER_ROW, &CAMBER_CARRIERS), (SPACE_ROW, &SPACE_CARRIERS)];
     let mut out = Vec::new();
-    if height && asked != AXLE_CATEGORY {
-        out.extend(CARRIERS);
-    }
-    if axles && asked != CATEGORY {
-        out.extend(AXLE_CARRIERS);
+    for (row, list) in lists {
+        if row_on(row) && (!is_category(asked) || asked == category_of(row)) {
+            out.extend(list);
+        }
     }
     out
 }
@@ -165,6 +196,11 @@ const LOWEST: i32 = -25;
 const HIGHEST: i32 = 25;
 /// The most an axle is moved forward or back, centimetres.
 const AXLE_MOST: i32 = 50;
+/// The most a wheel is tilted either way, tenths of a degree, and a press of up or down; the most a wheel
+/// is moved out or in, centimetres.
+const CAMBER_MOST: i32 = 150;
+const CAMBER_PRESS: i32 = 5;
+const SPACE_MOST: i32 = 30;
 /// How fast a wheel's offset is brought to its figure, metres a second.
 const RATE: f32 = 0.25;
 /// The time of the last step, milliseconds.
@@ -200,16 +236,30 @@ static AXLE_FRONT: AtomicI32 = AtomicI32::new(0);
 static AXLE_REAR: AtomicI32 = AtomicI32::new(0);
 static SET_AXLE_FRONT: AtomicI32 = AtomicI32::new(0);
 static SET_AXLE_REAR: AtomicI32 = AtomicI32::new(0);
-/// Every model's heights, and wheel positions.
+/// The model's camber (tenths of a degree; less than nothing leans the tops in) and wheel spacing
+/// (centimetres out), front and rear: those shown, and those set.
+static CAMBER: [AtomicI32; 2] = [const { AtomicI32::new(0) }; 2];
+static SET_CAMBER: [AtomicI32; 2] = [const { AtomicI32::new(0) }; 2];
+static SPACE: [AtomicI32; 2] = [const { AtomicI32::new(0) }; 2];
+static SET_SPACE: [AtomicI32; 2] = [const { AtomicI32::new(0) }; 2];
+/// Every model's heights, wheel positions, cambers and spacings.
 static SAVED: Mutex<Option<HashMap<u32, (i32, i32)>>> = Mutex::new(None);
 static SAVED_AXLES: Mutex<Option<HashMap<u32, (i32, i32)>>> = Mutex::new(None);
+static SAVED_CAMBER: Mutex<Option<HashMap<u32, (i32, i32)>>> = Mutex::new(None);
+static SAVED_SPACE: Mutex<Option<HashMap<u32, (i32, i32)>>> = Mutex::new(None);
 /// The texts given: the rows' and the entries'. Each object is the game's table of functions, then the
 /// characters.
-static OBJECTS: [[AtomicU64; 2]; 7] =
-    [const { [const { AtomicU64::new(0) }; 2] }; 7];
-static LABELS: [&[u8]; 7] = [b"Suspensions\0", b"Front\0", b"Rear\0", b"Front & Rear\0", b"Wheel Position\0", b"Front\0", b"Rear\0"];
+static OBJECTS: [[AtomicU64; 2]; 13] =
+    [const { [const { AtomicU64::new(0) }; 2] }; 13];
+static LABELS: [&[u8]; 13] = [
+    b"Suspensions\0", b"Front\0", b"Rear\0", b"Front & Rear\0", b"Wheel Position\0", b"Front\0", b"Rear\0",
+    b"Camber\0", b"Front\0", b"Rear\0", b"Wheel Spacing\0", b"Front\0", b"Rear\0",
+];
 /// The same in Arabic (the menu's "garage in Arabic"; shown with an Arabic translation mod's font).
-const LABELS_AR: [&str; 7] = ["ارتفاع السيارة", "الأمامي", "الخلفي", "الأمامي والخلفي", "مكان الكفرات", "الأمامي", "الخلفي"];
+const LABELS_AR: [&str; 13] = [
+    "ارتفاع السيارة", "الأمامي", "الخلفي", "الأمامي والخلفي", "مكان الكفرات", "الأمامي", "الخلفي",
+    "ميلان الكفرات", "الأمامي", "الخلفي", "تباعد الكفرات", "الأمامي", "الخلفي",
+];
 static LABELS_AR_SHAPED: std::sync::OnceLock<Vec<&'static [u8]>> = std::sync::OnceLock::new();
 
 /// The rows' names in the language the menu asks for (English, or Arabic: [`super::arabic`]).
@@ -231,7 +281,10 @@ pub(crate) fn apply_language() {
 }
 /// The dictionary the "Pro Builds" tab's name was last found in (the garage's own texts).
 static DICTIONARY: AtomicU64 = AtomicU64::new(0);
-const KEYS: [u32; 7] = [ROW, CARRIER_ITEMS[0], CARRIER_ITEMS[1], CARRIER_ITEMS[2], AXLE_ROW, AXLE_ITEMS[0], AXLE_ITEMS[1]];
+const KEYS: [u32; 13] = [
+    ROW, CARRIER_ITEMS[0], CARRIER_ITEMS[1], CARRIER_ITEMS[2], AXLE_ROW, AXLE_ITEMS[0], AXLE_ITEMS[1],
+    CAMBER_ROW, CAMBER_ITEMS[0], CAMBER_ITEMS[1], SPACE_ROW, SPACE_ITEMS[0], SPACE_ITEMS[1],
+];
 /// A path of ours, laid out as the script's arrays of numbers (its first words copied from one of theirs).
 static OUR_PATH: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
@@ -260,7 +313,10 @@ pub(crate) fn install() {
     }
     // The natives answered here, and those called: as expected, or nothing is offered.
     let natives = [u64::from(TREE), u64::from(PARTS), u64::from(SHOWS), u64::from(ADD), u64::from(REMOVE), u64::from(COST), IN_SLOT, INSTALLED, LAST_VEHICLE, VEHICLE_KIT, WAKE];
-    let table = (0..4).all(|i| peek::<u64>(b + TEXT_TABLE + 8 * i).is_some_and(|f| f > b && f < b + 0x800_0000));
+    // (The text objects' functions: the game's own, but another mod may have put its own in the table
+    // before this is looked at, as the Arabic translation does with the second: any code will do there.)
+    let entry = |i: u64| peek::<u64>(b + TEXT_TABLE + 8 * i);
+    let table = (0..4).all(|i| entry(i).is_some_and(|f| f >= 0x1_0000 && f >> 47 == 0)) && (0..4).any(|i| entry(i).is_some_and(|f| f > b && f < b + 0x800_0000));
     // The setter jumps to the working out of the lengths: the jump's own offset is checked too.
     let setter = peek::<[u8; 6]>(b + SET_OFFSET) == Some(SET_OFFSET_HEAD)
         && peek::<i32>(b + SET_OFFSET + 6).is_some_and(|by| (SET_OFFSET + 10).wrapping_add_signed(i64::from(by)) == LENGTHS)
@@ -316,7 +372,7 @@ fn hook_text() {
 /// shown, the heights in centimetres, the entry shown (0 front, 1 rear, 2 both), whether the car is known.
 pub(crate) fn state_line() -> String {
     format!(
-        "shown={} front={} rear={} end={} car={} set_front={} set_rear={} axle_front={} axle_rear={} set_axle_front={} set_axle_rear={}",
+        "shown={} front={} rear={} end={} car={} set_front={} set_rear={} axle_front={} axle_rear={} set_axle_front={} set_axle_rear={} camber_front={} camber_rear={} set_camber_front={} set_camber_rear={} space_front={} space_rear={} set_space_front={} set_space_rear={}",
         u8::from(shown()),
         FRONT.load(Relaxed),
         REAR.load(Relaxed),
@@ -327,11 +383,20 @@ pub(crate) fn state_line() -> String {
         AXLE_FRONT.load(Relaxed),
         AXLE_REAR.load(Relaxed),
         SET_AXLE_FRONT.load(Relaxed),
-        SET_AXLE_REAR.load(Relaxed)
+        SET_AXLE_REAR.load(Relaxed),
+        CAMBER[0].load(Relaxed),
+        CAMBER[1].load(Relaxed),
+        SET_CAMBER[0].load(Relaxed),
+        SET_CAMBER[1].load(Relaxed),
+        SPACE[0].load(Relaxed),
+        SPACE[1].load(Relaxed),
+        SET_SPACE[0].load(Relaxed),
+        SET_SPACE[1].load(Relaxed)
     )
 }
 
-/// Whether an entry (0 front, 1 rear, 2 both heights; 3 front, 4 rear wheel position) has a figure set.
+/// Whether an entry (0 front, 1 rear, 2 both heights; 3 front, 4 rear wheel position; 5, 6 camber; 7, 8
+/// wheel spacing) has a figure set.
 fn active(end: usize) -> bool {
     let (front, rear) = (SET_FRONT.load(Relaxed) != 0, SET_REAR.load(Relaxed) != 0);
     match end {
@@ -339,7 +404,9 @@ fn active(end: usize) -> bool {
         1 => rear,
         2 => front || rear,
         3 => SET_AXLE_FRONT.load(Relaxed) != 0,
-        _ => SET_AXLE_REAR.load(Relaxed) != 0,
+        4 => SET_AXLE_REAR.load(Relaxed) != 0,
+        5 | 6 => SET_CAMBER[end - 5].load(Relaxed) != 0,
+        _ => SET_SPACE[(end - 7).min(1)].load(Relaxed) != 0,
     }
 }
 
@@ -354,9 +421,9 @@ unsafe extern "C" fn on_text(regs: *mut Regs) {
     }
     let key = r.rdx as u32;
     #[cfg(feature = "shop-diag")]
-    let wanted = KEYS.contains(&key) || key == PRO_BUILDS || super::stickers::label(key).is_some() || test::LOG.load(Relaxed) != 0;
+    let wanted = KEYS.contains(&key) || key == PRO_BUILDS || super::stickers::label(key).is_some() || super::livery::label(key).is_some() || test::LOG.load(Relaxed) != 0;
     #[cfg(not(feature = "shop-diag"))]
-    let wanted = KEYS.contains(&key) || key == PRO_BUILDS || super::stickers::label(key).is_some();
+    let wanted = KEYS.contains(&key) || key == PRO_BUILDS || super::stickers::label(key).is_some() || super::livery::label(key).is_some();
     if wanted {
         ASKED.with(|a| a.set((r.ret, key, r.r8 as u8, r.r9)));
         r.ret = stub;
@@ -382,6 +449,7 @@ unsafe extern "C" fn found(rax: u64, slot: *mut u64) {
             .filter(|i| rax == 0 && OBJECTS[*i][0].load(Relaxed) != 0)
             .map(|i| OBJECTS[i].as_ptr() as u64)
             .or_else(|| super::stickers::label(key))
+            .or_else(|| super::livery::label(key))
         {
             *slot.sub(1) = object;
             let d = DICTIONARY.load(Relaxed);
@@ -429,7 +497,7 @@ fn node_pre(args: u64, argc: u32) {
         return;
     }
     let row = key(2);
-    let ours = row == ROW && HEIGHT_ON.load(Relaxed) || row == AXLE_ROW && AXLES_ON.load(Relaxed);
+    let ours = ROWS.iter().any(|r| r.0 == row) && row_on(row);
     let asked = match len {
         2 => 1,
         3 if ours => 2,
@@ -491,11 +559,16 @@ fn node_post(args: u64, ret: u64, retc: u32) {
 fn with_row(args: u64, path: u64, answer: u64) -> Option<u64> {
     let rows = children(answer)?;
     let (_, last) = *rows.last()?;
-    let our_rows: Vec<u32> = [(ROW, HEIGHT_ON.load(Relaxed)), (AXLE_ROW, AXLES_ON.load(Relaxed))].iter().filter(|r| r.1).map(|r| r.0).collect();
-    if our_rows.is_empty() || rows.len() != 2 || rows.iter().any(|(_, r)| r[0] == ROW || r[0] == AXLE_ROW) {
+    let our_rows: Vec<u32> = ROWS.iter().map(|r| r.0).filter(|r| row_on(*r)).collect();
+    if our_rows.is_empty() || rows.len() != 2 || rows.iter().any(|(_, r)| ROWS.iter().any(|o| o.0 == r[0])) {
         return None;
     }
-    let node = if our_rows.len() == 1 { THREE_ROWS } else { FOUR_ROWS };
+    let node = match our_rows.len() {
+        1 => THREE_ROWS,
+        2 => FOUR_ROWS,
+        3 => FIVE_ROWS,
+        _ => SIX_ROWS,
+    };
     // Our path: the first words of the script's (what an array of numbers is), then the node's keys.
     for i in 0..5 {
         OUR_PATH[i].store(peek::<u64>(path + 8 * i as u64)?, Relaxed);
@@ -662,6 +735,13 @@ fn model_now() {
     if kit != MODEL.load(Relaxed) || !known {
         let kept = |m: &Mutex<Option<HashMap<u32, (i32, i32)>>>| m.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.get(&kit).copied())).unwrap_or((0, 0));
         let ((front, rear), (axle_front, axle_rear)) = (kept(&SAVED), kept(&SAVED_AXLES));
+        for (saved, shown, set) in [(&SAVED_CAMBER, &CAMBER, &SET_CAMBER), (&SAVED_SPACE, &SPACE, &SET_SPACE)] {
+            let (f, r) = kept(saved);
+            for (i, v) in [f, r].into_iter().enumerate() {
+                shown[i].store(v, Relaxed);
+                set[i].store(v, Relaxed);
+            }
+        }
         MODEL_CAR.store(0, Relaxed);
         FRONT.store(front, Relaxed);
         REAR.store(rear, Relaxed);
@@ -694,6 +774,11 @@ fn nudge(by: i32) {
     match end {
         3 => moved(&AXLE_FRONT, -AXLE_MOST, AXLE_MOST),
         4 => moved(&AXLE_REAR, -AXLE_MOST, AXLE_MOST),
+        5 | 6 => {
+            let v = &CAMBER[usize::from(end - 5)];
+            v.store((v.load(Relaxed) + by * CAMBER_PRESS).clamp(-CAMBER_MOST, CAMBER_MOST), Relaxed);
+        }
+        7 | 8 => moved(&SPACE[usize::from(end - 7)], -SPACE_MOST, SPACE_MOST),
         _ => {
             if end != 1 {
                 moved(&FRONT, LOWEST, HIGHEST);
@@ -712,7 +797,14 @@ fn confirm() {
     }
     let end = usize::from(END.load(Relaxed));
     let was = active(end);
-    if end >= 3 {
+    if end >= 5 {
+        let path: fn() -> Option<std::path::PathBuf> = if end < 7 { camber_file } else { space_file };
+        let (shown, set, saved) = if end < 7 { (&CAMBER, &SET_CAMBER, &SAVED_CAMBER) } else { (&SPACE, &SET_SPACE, &SAVED_SPACE) };
+        for i in 0..2 {
+            set[i].store(shown[i].load(Relaxed), Relaxed);
+        }
+        keep(saved, (set[0].load(Relaxed), set[1].load(Relaxed)), path);
+    } else if end >= 3 {
         SET_AXLE_FRONT.store(AXLE_FRONT.load(Relaxed), Relaxed);
         SET_AXLE_REAR.store(AXLE_REAR.load(Relaxed), Relaxed);
         remember_axles();
@@ -802,7 +894,7 @@ fn look_again() {
             tap(if right { 0x27 } else { 0x25 }) && wait(shown)
         };
         // The next entry is to the right, but for the last of a row's.
-        let last = end == 2 || end == 4;
+        let last = matches!(end, 2 | 4 | 6 | 8);
         if self::shown() && go(!last, false) {
             nap(150);
             go(last, true);
@@ -925,8 +1017,20 @@ pub(crate) fn step(drivetrain: u64) {
         REAR.store(SET_REAR.load(Relaxed), Relaxed);
         AXLE_FRONT.store(SET_AXLE_FRONT.load(Relaxed), Relaxed);
         AXLE_REAR.store(SET_AXLE_REAR.load(Relaxed), Relaxed);
+        for i in 0..2 {
+            CAMBER[i].store(SET_CAMBER[i].load(Relaxed), Relaxed);
+            SPACE[i].store(SET_SPACE[i].load(Relaxed), Relaxed);
+        }
     }
     axles(first);
+    // The camber and the spacing, with the wheel position's switch: off, the wheels go back to their own.
+    let on = AXLES_ON.load(Relaxed);
+    let figure = |v: &AtomicI32, per: f32| if on { v.load(Relaxed) as f32 / per } else { 0.0 };
+    let camber = (figure(&CAMBER[0], 10.0), figure(&CAMBER[1], 10.0));
+    let spacing = (figure(&SPACE[0], 100.0), figure(&SPACE[1], 100.0));
+    if super::camber::step(first, holder, fragment(first), camber, spacing, ms()) {
+        WRITTEN.store(true, Relaxed);
+    }
     let (front, rear) = if HEIGHT_ON.load(Relaxed) { (FRONT.load(Relaxed), REAR.load(Relaxed)) } else { (0, 0) };
     let Ok(mut moved) = MOVED.lock() else { return };
     let at = moved.iter().position(|w| w.car == first);
@@ -1126,6 +1230,16 @@ fn axle_file() -> Option<std::path::PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("ManualVI").join("axle.ini"))
 }
 
+/// Tenths of a degree, front and rear.
+fn camber_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("ManualVI").join("camber.ini"))
+}
+
+/// Centimetres out, front and rear.
+fn space_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("ManualVI").join("spacing.ini"))
+}
+
 /// A line per model: `<model, hex>=<front> <rear>` (centimetres).
 fn parse(text: &str) -> HashMap<u32, (i32, i32)> {
     parse_in(text, LOWEST, HIGHEST)
@@ -1157,6 +1271,13 @@ fn load() {
     let axles = axle_file().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse_in(&t, -AXLE_MOST, AXLE_MOST)).unwrap_or_default();
     if let Ok(mut s) = SAVED_AXLES.lock() {
         *s = Some(axles);
+    }
+    let read = |path: fn() -> Option<std::path::PathBuf>, most: i32| path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse_in(&t, -most, most)).unwrap_or_default();
+    if let Ok(mut s) = SAVED_CAMBER.lock() {
+        *s = Some(read(camber_file, CAMBER_MOST));
+    }
+    if let Ok(mut s) = SAVED_SPACE.lock() {
+        *s = Some(read(space_file, SPACE_MOST));
     }
 }
 
@@ -1277,6 +1398,15 @@ pub(crate) mod test {
         super::SET_FRONT.store(front, Relaxed);
         super::SET_REAR.store(rear, Relaxed);
         tracing::info!(front, rear, "ride height: heights given by the test");
+    }
+    /// The camber (tenths of a degree) or the spacing (centimetres) set at once (not kept).
+    pub(crate) fn wheels(camber: bool, front: i32, rear: i32) {
+        let (shown, set) = if camber { (&super::CAMBER, &super::SET_CAMBER) } else { (&super::SPACE, &super::SET_SPACE) };
+        for (i, v) in [front, rear].into_iter().enumerate() {
+            shown[i].store(v, Relaxed);
+            set[i].store(v, Relaxed);
+        }
+        tracing::info!(camber, front, rear, "camber: figures given by the test");
     }
     static SEEN: std::sync::Mutex<Option<std::collections::HashSet<(u32, u8)>>> = std::sync::Mutex::new(None);
 

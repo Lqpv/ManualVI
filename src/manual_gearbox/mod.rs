@@ -60,6 +60,8 @@ pub(crate) mod keys;
 pub(crate) mod shop;
 pub(crate) mod kits;
 pub(crate) mod susp;
+pub(crate) mod camber;
+pub(crate) mod livery;
 pub(crate) mod stickers;
 pub(crate) mod arabic;
 #[cfg(feature = "shop-diag")]

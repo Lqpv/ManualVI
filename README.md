@@ -24,6 +24,12 @@
 اكتب نص (عربي أو إنجليزي) وتختار خطه ولونه (وتقدر تضيف خطوطك)، أو اسحب صورة من ملفاتك على الخانة. في اللعبة تلقاها في
 الكراج: Cosmetics ← Decals ← Front Window Custom أو Rear Window Custom، وتبان بعد ما تشغّل اللعبة من جديد.
 
+في صفحة **تلبيساتي** تسوي تلبيسة (livery) كاملة لسيارتك: اضغط "تلبيسة جديدة" واختر السيارة (101 سيارة)، اختر لون
+الأساس أو حط صورة كاملة، وبعدها حط صورك ونصوصك فوقها بالماوس: اسحب للتحريك، وعجلة الماوس للتكبير، وتقدر تدوّر
+وتعكس وتنسخ. المحرر يوريك تلبيسة اللعبة نفسها كدليل يبيّن لك وين كل جزء من السيارة (الأبواب، الكبوت، السقف)، وفيه
+"شبكة تجربة" بأرقام وحروف: احفظها وشوف في اللعبة أي خانة تجي على أي جزء. في اللعبة تلقاها في الكراج:
+Cosmetics ← Willie's Creations ← My Livery، وأي تغيير يبان بعد ما تشغّل اللعبة من جديد.
+
 إذا ويندوز طلع لك "Windows protected your PC" اضغط **More info** وبعدها **Run anyway** (البرنامج مو موقّع).
 
 ### التثبيت
@@ -86,9 +92,16 @@
   لو بدّلت شكل السيارة بموديل ثاني وطلعت الكفرات مو في مكانها تحت الرفارف. مثل الارتفاع: معاينة لين تضغط X (أو
   Enter)، وتنحفظ لكل موديل سيارة وترجع لحالها كل ما ركبتها. الكفرات تنتقل في الشكل وفي الفيزياء مع بعض (المسافة بين
   المحورين تتغير فعلاً)، وكل سيارات نفس الموديل في الشارع تاخذ نفس المكان.
+- **ميلان الكفرات (Camber) من قائمة الكراج**: خانة Camber تحت Wheel Position، فيها الأمامي (Front) والخلفي (Rear).
+  تحت يميّل راس الكفرات لداخل (كامبر سالب) نص درجة كل ضغطة، وفوق يميّلها لبرا، لين 15 درجة لكل جهة. معاينة لين تضغط
+  X (أو Enter)، ومجاني، وينحفظ لكل موديل سيارة وينزاد فوق كامبر أي ترتيب كفرات جاهز. يغيّر سيارتك بس، مو باقي
+  سيارات نفس الموديل.
+- **تباعد الكفرات (Wheel Spacing) من قائمة الكراج**: خانة Wheel Spacing تحتها، الأمامي والخلفي. فوق يطلّع الكفرات
+  لبرا سنتيمتر كل ضغطة (مثل السبيسر)، وتحت يدخّلها، لين 30 سم لكل جهة. الكفرات تنتقل في الشكل وفي الفيزياء مع بعض
+  (عرض السيارة على الأرض يتغير فعلاً)، وينحفظ لكل موديل سيارة.
 - **تشغيل وإطفاء الارتفاع ومكان الكفرات** (من المنيو، قسم الكراج): خيار "ارتفاع السيارة" وخيار "مكان الكفرات". لو
   طفيت واحد تختفي خانته من الكراج والسيارات ترجع لارتفاعها أو مكان كفراتها الأصلي، واللي ثبّته ما ينمسح: يرجع لما
-  تشغّله. الاثنين شغّالين من البداية.
+  تشغّله. الاثنين شغّالين من البداية. خيار "مكان الكفرات" يشغّل ويطفّي معه خانتي Camber و Wheel Spacing.
 - **الأداء** (من المنيو): لوحة جنب العداد فيها وقت 0-100 كم/س (أو 0-60 ميل/س) من الوقوف مع أفضل وقت، وأعلى
   سرعة، وقوة G الحين وأعلى قيمة. تشغّلها وتطفيها وتصفّر أرقامها من صفحة العداد ولوحة الأداء في المنيو.
 - **الحصان والعزم** (من صفحة العداد ولوحة الأداء في المنيو): خانة جنب العداد فيها حصان المكينة وعزمها (نيوتن متر) الحين وأعلى
@@ -105,6 +118,9 @@
 - **التبديل وقت التفحيط**: التبديل ما عاد يعلق وقت ما الكلتش ينزلق (كان ياخذ من ثانية إلى ثلاث ثواني).
 - **ملصقات الزجاج حقتك** (من البرنامج): خانتين جدد في الكراج تحت Decals، الزجاج الأمامي والخلفي، فيها صورك ونصوصك
   اللي حطيتها في صفحة "ملصقاتي". تركّبها مثل أي ملصق في الكراج.
+- **تلبيستك الخاصة** (من البرنامج): خيار "Mystery Paint Job" في الكراج تحت Willie's Creations يصير "My Livery"
+  للسيارة اللي سويت لها تلبيسة في صفحة "تلبيساتي"، وينرسم بصورتك على السيارة كلها. تشتريه وتركّبه مثل أي تلبيسة
+  ويبقى على السيارة. السيارات اللي ما سويت لها تلبيسة تبقى مثل ما هي.
 - **الكراج بالعربي** (من المنيو، صفحة إعدادات المنيو): خانات ManualVI في الكراج (ارتفاع السيارة، مكان الكفرات،
   ملصقاتي) وأسماء ملصقاتك بالعربي. يحتاج مود التعريب، ويمشي من فتحة الكراج الجاية.
 
@@ -144,6 +160,13 @@ On its **My stickers** page you put your own stickers on the car's windows: one 
 rear window. Click a slot and pick a picture, or type a text (any language) and pick its font and colour (you can add
 your own fonts), or drag a picture from your files onto a slot. In the game they are in the garage: Cosmetics >
 Decals > Front Window Custom or Rear Window Custom, and show after you start the game again.
+
+On its **Liveries** page you make a whole livery for your car: press "New livery" and pick the car (101 cars), pick a
+base colour or a whole picture, then put your pictures and texts on it with the mouse: drag to move, the wheel to
+size, and you can turn, mirror and copy them. The editor shows the game's own livery as a guide to where each part
+of the car is (doors, bonnet, roof), and has a lettered "test grid": save it and see in the game which cell lands on
+which part. In the game it is in the garage: Cosmetics > Willie's Creations > My Livery, and a change shows after you
+start the game again.
 
 If Windows shows "Windows protected your PC", press **More info**, then **Run anyway** (the app is not signed).
 
@@ -213,9 +236,17 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
   under the arches. As with the height: a preview until you press X (or Enter), kept per car model and set again
   whenever you drive it. The wheels move in the look and in the physics alike (the distance between the axles
   really changes), and every car of the same model on the road gets the same position.
+- **Camber from the garage's own list**: a Camber row under Wheel Position, with Front and Rear. Down leans the
+  tops of those wheels in (negative camber) half a degree a press, up leans them out, up to 15 degrees either way.
+  A preview until you press X (or Enter), free, kept per car model, and added to the camber of whatever wheel kit
+  is fitted. It changes your car only, not the other cars of the model.
+- **Wheel spacing from the garage's own list**: a Wheel Spacing row under it, Front and Rear. Up moves those wheels
+  out a centimetre a press (as spacers do), down moves them in, up to 30 cm either way. The wheels move in the look
+  and in the physics alike (the car's track really changes), and it is kept per car model.
 - **Ride height and wheel position on / off** (in the menu, Garage section): the "Ride height" and "Wheel position"
   switches. Turn one off and its row is gone from the garage and cars are back at their own height or wheel
-  position; what you set is not lost and comes back when you turn it on. Both are on to begin with.
+  position; what you set is not lost and comes back when you turn it on. Both are on to begin with. The "Wheel
+  position" switch turns the Camber and Wheel Spacing rows on and off with it.
 - **Performance** (in the menu): a panel by the gauge with the time from a standstill to 100 km/h (or 60 mph) and
   the best, the top speed, and the G force now and its peak. Turned on / off and reset on the menu's "Gauge and performance" page.
 - **Power and torque** (on the menu's "Gauge and performance" page): a row by the gauge with the engine's horsepower and torque
@@ -229,6 +260,10 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
   the screen says so (the update itself is done with `ManualVI.exe`). `MANUAL6_UPDATE_CHECK=0` turns the check off.
 - **Your own window stickers** (from the app): two new garage rows under Decals, windscreen and rear window, with
   the pictures and texts you put on the app's "My stickers" page. Fitted like any garage sticker.
+- **Your own livery** (from the app): the "Mystery Paint Job" item of the garage's Willie's Creations row becomes
+  "My Livery" for a car you made a livery for on the app's "Liveries" page, and is drawn with your picture over the
+  whole car. Bought and fitted like any livery, and it stays on the car. Cars without a livery of yours are as they
+  were.
 - **Garage in Arabic** (in the menu, on the menu settings page): ManualVI's garage rows (ride height, wheel
   position, stickers) and your stickers' names in Arabic. Needs an Arabic translation mod; from the next time a
   garage opens.

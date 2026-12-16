@@ -89,7 +89,8 @@ unsafe extern "C" fn on_list(regs: *mut Regs) {
     }
     let stub = STUB.load(Relaxed) as u64;
     let asked = r.rdx as u32;
-    if (asked == WHEEL_KIT || asked == super::susp::CATEGORY || asked == super::susp::AXLE_CATEGORY || super::stickers::is_category(asked)) && stub != 0 {
+    let wanted = asked == WHEEL_KIT || asked == super::livery::CATEGORY || super::susp::is_category(asked) || super::stickers::is_category(asked);
+    if wanted && stub != 0 {
         CALL.with(|c| c.set((r.ret, r.r8, asked, asked != WHEEL_KIT || super::susp::first_look())));
         r.ret = stub;
     }
@@ -102,6 +103,10 @@ unsafe extern "C" fn listed(_rax: u64, slot: *mut u64) {
     unsafe { *slot = back };
     if asked == WHEEL_KIT && ON.load(Relaxed) != 0 {
         add_drift(out);
+    }
+    if asked == super::livery::CATEGORY {
+        // The car's liveries: whether the user's own is among them (its name in the garage).
+        super::livery::listed(&listed_keys(out).unwrap_or_default());
     }
     // The ride height's three entries: the whole list of their own category (which no car has), and
     // among the wheel kits when the garage first looks through the car's kit.

@@ -485,6 +485,12 @@ pub(crate) fn main_turn() {
         let mut v = rest.split_whitespace().map(|x| x.parse::<i32>().unwrap_or(0));
         return super::susp::test::height(v.next().unwrap_or(0), v.next().unwrap_or(0));
     }
+    for (word, camber) in [("camber ", true), ("space ", false)] {
+        if let Some(rest) = text.trim().strip_prefix(word) {
+            let mut v = rest.split_whitespace().map(|x| x.parse::<i32>().unwrap_or(0));
+            return super::susp::test::wheels(camber, v.next().unwrap_or(0), v.next().unwrap_or(0));
+        }
+    }
     if let Some(rest) = text.trim().strip_prefix("natlog") { return super::susp::test::natlog(rest.trim() != "0"); }
     if let Some(rest) = text.trim().strip_prefix("textlog") { return super::susp::test::log(rest.trim() != "0"); }
     if let Some(rest) = text.trim().strip_prefix("wantkit ") {

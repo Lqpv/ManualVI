@@ -6,7 +6,9 @@
 // `shown=<0/1> front=<cm> rear=<cm> end=<0 front, 1 rear, 2 both; 3 front, 4 rear wheel position> car=<0/1>
 // set_front=<cm> set_rear=<cm> axle_front=<cm> axle_rear=<cm> set_axle_front=<cm> set_axle_rear=<cm>`.
 // The "Wheel Position" row's two entries (end 3 and 4) get two squares: how far each axle is moved
-// forward (more) or back.
+// forward (more) or back. So do the "Camber" row's (end 5 and 6; `camber_front=`, `camber_rear=` and their
+// `set_` twins, tenths of a degree, less than nothing leans the tops in) and the "Wheel Spacing" row's
+// (end 7 and 8; `space_front=`, `space_rear=`, centimetres out).
 // Copyright (c) 2026 Lqpv, see LICENSE.
 
 using System;
@@ -24,6 +26,7 @@ namespace Manual6
     {
         public bool Shown, Car;
         public int Front, Rear, End, SetFront, SetRear, AxleFront, AxleRear, SetAxleFront, SetAxleRear;
+        public int CamberFront, CamberRear, SetCamberFront, SetCamberRear, SpaceFront, SpaceRear, SetSpaceFront, SetSpaceRear;
 
         // The file's line: `key=value` words; what is missing or unreadable stays 0.
         public static HeightState Parse(string line)
@@ -47,6 +50,14 @@ namespace Manual6
                     case "axle_rear": s.AxleRear = v; break;
                     case "set_axle_front": s.SetAxleFront = v; break;
                     case "set_axle_rear": s.SetAxleRear = v; break;
+                    case "camber_front": s.CamberFront = v; break;
+                    case "camber_rear": s.CamberRear = v; break;
+                    case "set_camber_front": s.SetCamberFront = v; break;
+                    case "set_camber_rear": s.SetCamberRear = v; break;
+                    case "space_front": s.SpaceFront = v; break;
+                    case "space_rear": s.SpaceRear = v; break;
+                    case "set_space_front": s.SetSpaceFront = v; break;
+                    case "set_space_rear": s.SetSpaceRear = v; break;
                 }
             }
             return s;
@@ -54,6 +65,14 @@ namespace Manual6
 
         // "+5", "-4", "0".
         public static string Cm(int v) { return v > 0 ? "+" + v : v.ToString(); }
+
+        // Tenths of a degree: "+5.5", "-10", "0".
+        public static string Deg(int tenths)
+        {
+            int a = Math.Abs(tenths);
+            string s = (a / 10) + (a % 10 != 0 ? "." + (a % 10) : "");
+            return tenths > 0 ? "+" + s : tenths < 0 ? "-" + s : "0";
+        }
     }
 
     public class HeightOverlay : Form
@@ -75,7 +94,7 @@ namespace Manual6
         // and the name under it.
         const float Side = 110, Gap = 10, StripLeft = 33, StripTop = 708, Pad = 6, Bar = 16, Hint = 190;
         // The lowest and the highest a car is set, centimetres (as manual6.dll keeps them).
-        const int Lowest = -25, Highest = 25, AxleMost = 50;
+        const int Lowest = -25, Highest = 25, AxleMost = 50, CamberMost = 150, SpaceMost = 30;
 
         readonly string file;
         readonly Rectangle screen;
@@ -181,13 +200,19 @@ namespace Manual6
                 g.ScaleTransform(k, k);
                 g.TranslateTransform(Pad, Pad);
                 var white = Color.FromArgb(255, 255, 255, 255);
-                // The wheel position's two entries, or the heights' three.
-                bool axle = state.End >= 3;
-                int count = axle ? 2 : 3, shown = axle ? state.End - 3 : state.End;
-                int front = axle ? state.AxleFront : state.Front, rear = axle ? state.AxleRear : state.Rear;
-                int low = axle ? -AxleMost : Lowest, high = axle ? AxleMost : Highest;
+                // The heights' three entries (kind 0), or the two of the wheel position (1), the camber (2) or
+                // the wheel spacing (3).
+                int kind = state.End >= 7 ? 3 : state.End >= 5 ? 2 : state.End >= 3 ? 1 : 0;
+                int count = kind == 0 ? 3 : 2, shown = kind == 0 ? state.End : state.End - (1 + 2 * kind);
+                int front = new[] { state.Front, state.AxleFront, state.CamberFront, state.SpaceFront }[kind];
+                int rear = new[] { state.Rear, state.AxleRear, state.CamberRear, state.SpaceRear }[kind];
+                int setFront = new[] { state.SetFront, state.SetAxleFront, state.SetCamberFront, state.SetSpaceFront }[kind];
+                int setRear = new[] { state.SetRear, state.SetAxleRear, state.SetCamberRear, state.SetSpaceRear }[kind];
+                int high = new[] { Highest, AxleMost, CamberMost, SpaceMost }[kind], low = kind == 0 ? Lowest : -high;
+                string unit = kind == 2 ? "DEG" : "CM";
+                Func<int, string> figure = v => kind == 2 ? HeightState.Deg(v) : HeightState.Cm(v);
                 // A figure shown but not set yet.
-                bool frontNew = state.Car && front != (axle ? state.SetAxleFront : state.SetFront), rearNew = state.Car && rear != (axle ? state.SetAxleRear : state.SetRear);
+                bool frontNew = state.Car && front != setFront, rearNew = state.Car && rear != setRear;
                 for (int i = 0; i < count; i++)
                 {
                     bool chosen = shown == i;
@@ -222,9 +247,11 @@ namespace Manual6
                     }
                     else
                     {
-                        using (var f = Fnt(46, true)) Say(g, HeightState.Cm(i == 1 ? rear : front), f, i == 1 ? inkRear : i == 0 ? inkFront : (frontNew || rearNew ? amber : ink), new RectangleF(r.X, r.Y + 28, Side, 52), StringAlignment.Center, StringAlignment.Center);
+                        // (A long figure, as "-12.5", in smaller letters.)
+                        string text = figure(i == 1 ? rear : front);
+                        using (var f = Fnt(text.Length > 4 ? 36 : text.Length > 3 ? 42 : 46, true)) Say(g, text, f, i == 1 ? inkRear : i == 0 ? inkFront : (frontNew || rearNew ? amber : ink), new RectangleF(r.X, r.Y + 28, Side, 52), StringAlignment.Center, StringAlignment.Center);
                     }
-                    using (var f = Fnt(15, true)) Say(g, "CM", f, soft, new RectangleF(r.X, r.Y + Side - 26, Side - 10, 18), StringAlignment.Far, StringAlignment.Near);
+                    using (var f = Fnt(15, true)) Say(g, unit, f, soft, new RectangleF(r.X, r.Y + Side - 26, Side - 10, 18), StringAlignment.Far, StringAlignment.Near);
                     if (chosen)
                     {
                         // The garage's mark on the sample that takes up and down: two small arrows.

@@ -219,7 +219,7 @@ namespace Manual6
                     return L("اللعبة ما جهزت للحين. اركب سيارة وجرّب.", "The game is not ready yet. Get in a car and try.");
                 case "kits": return L("مفتوحة: كل ستايلات التعديل والدرفت في أي كراج. مقفلة: مثل اللعبة الأصلية. يمشي من فتحة الكراج الجاية.", "Unlocked: every tuning style and the drift setup in any garage. Locked: as the game has it. From the next time a garage opens.");
                 case "height": return L("شغّال: خانة Suspensions في الكراج والارتفاع اللي ثبّته. طافي: تختفي الخانة والسيارة ترجع لارتفاعها الأصلي.", "On: the garage's Suspensions row and the heights you set. Off: the row is gone and cars are back at their own height.");
-                case "wheelpos": return L("شغّال: خانة Wheel Position في الكراج ومكان الكفرات اللي ثبّته. طافي: تختفي الخانة والكفرات ترجع لمكانها الأصلي.", "On: the garage's Wheel Position row and the wheel positions you set. Off: the row is gone and wheels are back in their own place.");
+                case "wheelpos": return L("شغّال: خانات Wheel Position و Camber و Wheel Spacing في الكراج واللي ثبّته فيها. طافي: تختفي الخانات والكفرات ترجع لمكانها وميلانها الأصلي.", "On: the garage's Wheel Position, Camber and Wheel Spacing rows and what you set in them. Off: the rows are gone and wheels are back in their own place and tilt.");
                 case "gauge": return L("شكل العداد ولونه ومكانه، ولوحة الأداء.", "The gauge's style, colour and place, and the performance panel.");
                 case "menu": return L("حجم هالمنيو ومكانه على الشاشة.", "This menu's size and place on the screen.");
                 case "menulang": return L("لغة المنيو ولوحة الأداء.", "The language of the menu and the performance panel.");

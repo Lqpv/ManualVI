@@ -83,7 +83,7 @@ namespace ManualVI
         public static readonly Dictionary<string, Dictionary<string, string>> All = new Dictionary<string, Dictionary<string, string>>
         {
             { "ar", new Dictionary<string, string> {
-                { "Tab0", "الرئيسية" }, { "Tab1", "المميزات" }, { "Tab2", "الأزرار" }, { "Tab3", "العداد" }, { "Tab4", "ملصقاتي" },
+                { "Tab0", "الرئيسية" }, { "Tab1", "المميزات" }, { "Tab2", "الأزرار" }, { "Tab3", "العداد" }, { "Tab4", "ملصقاتي" }, { "Tab5", "تلبيساتي" },
                 { "StkFront", "الزجاج الأمامي" }, { "StkRear", "الزجاج الخلفي (لين 6)" }, { "StkAdd", "أضف ملصق" },
                 { "StkHow", "اضغط على خانة وحط صورة أو اكتب نص (عربي أو إنجليزي)، أو اسحب صورة من ملفاتك وحطها على الخانة." },
                 { "StkWhere", "في اللعبة: الكراج ← Cosmetics ← Decals ← Front Window Custom أو Rear Window Custom" },
@@ -136,7 +136,7 @@ namespace ManualVI
                 { "ReadyLatest", "عندك آخر نسخة من المود. شغّل اللعبة واستمتع." },
             } },
             { "en", new Dictionary<string, string> {
-                { "Tab0", "Home" }, { "Tab1", "Features" }, { "Tab2", "Controls" }, { "Tab3", "Gauge" }, { "Tab4", "Stickers" },
+                { "Tab0", "Home" }, { "Tab1", "Features" }, { "Tab2", "Controls" }, { "Tab3", "Gauge" }, { "Tab4", "Stickers" }, { "Tab5", "Liveries" },
                 { "StkFront", "Windscreen" }, { "StkRear", "Rear window (up to 6)" }, { "StkAdd", "Add a sticker" },
                 { "StkHow", "Click a slot to put a picture or type a text (any language), or drag a picture from your files onto a slot." },
                 { "StkWhere", "In the game: garage > Cosmetics > Decals > Front Window Custom or Rear Window Custom" },
@@ -201,7 +201,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.16.0";
+        public const string AppVersion = "1.17.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -390,6 +390,7 @@ namespace ManualVI
             else if (page == "features") DrawFeatures(g);
             else if (page == "controls") DrawControls(g);
             else if (page == "stickers") DrawStickers(g);
+            else if (page == "liveries") DrawLiveries(g);
             else DrawGauge(g);
             DrawTopBar(g);
             DrawFooter(g);
@@ -477,14 +478,14 @@ namespace ManualVI
             using (var kb = new SolidBrush(Theme.OnAccent)) g.FillEllipse(kb, logo.X + 21, logo.Y + 22, 6, 6);
             Txt(g, "ManualVI", Face(Theme.Heading(false), 22, HeadingStyle(Theme.Heading(false))), Color.White, M(62, 10, 130, 40), 0, false, true);
 
-            string[] pages = { "home", "features", "controls", "gauge", "stickers" };
+            string[] pages = { "home", "features", "controls", "gauge", "stickers", "liveries" };
             for (int i = 0; i < pages.Length; i++)
             {
                 string id = "tab" + i, pg = pages[i];
-                var r = M(196 + i * 90, 13, 86, 34);
+                var r = M(194 + i * 77, 13, 75, 34);
                 if (Hov(id) && page != pg) Fill(g, r, 10, A(16, 255, 255, 255));
-                Txt(g, T("Tab" + i), F(15, page == pg), page == pg ? Color.White : Hov(id) ? Theme.Text : Theme.Muted, r, 1);
-                if (page == pg) Fill(g, new RectangleF(r.X + 22, 56, r.Width - 44, 4), 2, Theme.Accent);
+                Txt(g, T("Tab" + i), F(14, page == pg), page == pg ? Color.White : Hov(id) ? Theme.Text : Theme.Muted, r, 1);
+                if (page == pg) Fill(g, new RectangleF(r.X + 18, 56, r.Width - 36, 4), 2, Theme.Accent);
                 AddHot(id, r, () => { page = pg; });
             }
 
@@ -722,6 +723,107 @@ namespace ManualVI
             foreach (var b in stkCache.Values) if (b != null) b.Dispose();
             stkCache.Clear();
             stkMsg = msg;
+            Invalidate();
+        }
+
+        // ---- The user's liveries ----------------------------------------------------------------------------
+        string livMsg = "";
+        int livPage;
+        readonly Dictionary<string, Bitmap> livThumbs = new Dictionary<string, Bitmap>();
+
+        string LV(string ar, string en) { return Rtl ? ar : en; }
+
+        // A livery's small picture (read once for each saved version of its file).
+        Bitmap LiveryThumb(LiveryCar car)
+        {
+            string file = Liveries.PngOf(car), key = car.Name + ":" + File.GetLastWriteTimeUtc(file).Ticks;
+            Bitmap b;
+            if (livThumbs.TryGetValue(key, out b)) return b;
+            try { using (var img = Image.FromFile(file)) b = new Bitmap(img, 200, 200); } catch { b = null; }
+            livThumbs[key] = b;
+            return b;
+        }
+
+        void DrawLiveries(Graphics g)
+        {
+            Txt(g, T("Tab5"), HF(32), Color.White, M(48, 76, 400, 46));
+            var info = M(48, 128, 864, 104);
+            Fill(g, info, 12, Theme.Panel);
+            Border(g, info, 12, A(28, 255, 255, 255));
+            string[] steps = {
+                LV("اضغط «تلبيسة جديدة» واختر سيارتك.", "Press \"New livery\" and pick your car."),
+                LV("اختر لون الأساس، وحط صورك ونصوصك على أجزاء السيارة بالماوس، واحفظ.", "Pick the base colour, lay your pictures and texts on the car's parts with the mouse, and save."),
+                LV("في القراج: تجميل ← إبداعات ويلي ← «My Livery» (تلبيستي). أي تغيير يبان بعد تشغيل اللعبة من جديد.", "In the garage: Cosmetics > Willie's Creations > \"My Livery\". A change shows after the game is started again.") };
+            for (int i = 0; i < 3; i++)
+            {
+                var dot = M(64, 140 + i * 30, 22, 22);
+                Fill(g, dot, 11, Theme.Accent);
+                Txt(g, (i + 1).ToString(), F(12.5f, true), Theme.OnAccent, dot, 1, false, true);
+                Txt(g, steps[i], F(13.5f, false), i == 2 ? A(200, 255, 255, 255) : Color.White, M(96, 138 + i * 30, 800, 26));
+            }
+
+            var nb = M(48, 244, 200, 38);
+            Fill(g, nb, 19, Hov("livnew") ? Theme.Accent2 : Theme.Accent);
+            Txt(g, LV("＋ تلبيسة جديدة", "+ New livery"), F(14.5f, true), Theme.OnAccent, nb, 1);
+            AddHot("livnew", nb, NewLivery);
+
+            var mine = Liveries.Mine();
+            int pages = Math.Max(1, (mine.Count + 7) / 8);
+            livPage = Math.Max(0, Math.Min(pages - 1, livPage));
+            Txt(g, livMsg.Length > 0 ? livMsg : mine.Count == 0 ? LV("ما عندك تلبيسات للحين. ابدأ بأول وحدة.", "No liveries yet. Start with your first.")
+                : string.Format(LV("تلبيساتك: {0}", "Your liveries: {0}"), mine.Count), F(13, livMsg.Length > 0), livMsg.Length > 0 ? Theme.Good : Theme.Muted, M(262, 244, 520, 38));
+            if (pages > 1)
+            {
+                var prev = M(800, 248, 30, 30); var next = M(882, 248, 30, 30);
+                Fill(g, prev, 15, Hov("livprev") ? Theme.PanelHot : Theme.Panel);
+                Fill(g, next, 15, Hov("livnext") ? Theme.PanelHot : Theme.Panel);
+                Txt(g, Rtl ? "›" : "‹", F(16, true), Color.White, prev, 1, false, true);
+                Txt(g, Rtl ? "‹" : "›", F(16, true), Color.White, next, 1, false, true);
+                Txt(g, (livPage + 1) + " / " + pages, F(12.5f, false), Theme.Muted, M(830, 248, 52, 30), 1, false, true);
+                AddHot("livprev", prev, () => { livPage--; });
+                AddHot("livnext", next, () => { livPage++; });
+            }
+            for (int i = 0; i < 8 && livPage * 8 + i < mine.Count; i++)
+            {
+                var car = mine[livPage * 8 + i];
+                float x = 48 + (i % 4) * 218, y = 294 + (i / 4) * 134;
+                string id = "liv:" + car.Name;
+                bool hot = Hov(id) || (hover != null && hover.StartsWith(id + ":"));
+                var r = M(x, y, 208, 124);
+                Fill(g, r, 12, hot ? Theme.PanelHot : Theme.Panel);
+                var pic = M(x + 12, y + 12, 100, 100);
+                var thumb = LiveryThumb(car);
+                if (thumb != null) g.DrawImage(thumb, pic); else Fill(g, pic, 6, Theme.Field);
+                Txt(g, car.Shown, FA(13.5f, true), Color.White, M(x + 120, y + 12, 82, 40), 0, true, true);
+                var edit = M(x + 120, y + 58, 78, 26); var del = M(x + 120, y + 88, 78, 26);
+                Fill(g, edit, 13, Hov(id + ":edit") ? Theme.Accent : Theme.Field);
+                Txt(g, LV("عدّلها", "Edit"), F(12.5f, Hov(id + ":edit")), Hov(id + ":edit") ? Theme.OnAccent : Color.White, edit, 1);
+                Fill(g, del, 13, Hov(id + ":del") ? Theme.Bad : Theme.Field);
+                Txt(g, LV("احذفها", "Delete"), F(12.5f, false), Color.White, del, 1);
+                AddHot(id, r, () => OpenLivery(car));
+                AddHot(id + ":edit", edit, () => OpenLivery(car));
+                AddHot(id + ":del", del, () => { Liveries.Remove(car); livMsg = LV("انحذفت التلبيسة (صورتها في سلة المحذوفات).", "Livery removed (its picture is in the Recycle Bin)."); });
+            }
+        }
+
+        void NewLivery()
+        {
+            LiveryCar car;
+            using (var d = new LiveryPicker(Rtl))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK || d.Car == null) return;
+                car = d.Car;
+            }
+            OpenLivery(car);
+        }
+
+        void OpenLivery(LiveryCar car)
+        {
+            using (var d = new LiveryEditor(Rtl, car, Liveries.GameDir(larpDir)))
+            {
+                d.ShowDialog(this);
+                if (d.Changed) livMsg = string.Format(LV("انحفظت تلبيسة {0}. شغّل اللعبة من جديد عشان تبان.", "{0} livery saved. Start the game again to see it."), car.Shown);
+            }
             Invalidate();
         }
 

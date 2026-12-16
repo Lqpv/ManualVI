@@ -13,6 +13,8 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+#[cfg(feature = "shop-diag")]
+mod crashlog;
 mod manual_gearbox;
 mod menu;
 
@@ -57,6 +59,8 @@ pub(crate) fn root() -> &'static Path {
 
 fn start() {
     logging();
+    #[cfg(feature = "shop-diag")]
+    crashlog::start();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), root = %root().display(), "manual6.dll loaded");
     // SAFETY: larp.exe's own import table, patched once.
     unsafe { hook_xinput() };
