@@ -165,6 +165,14 @@ pub(crate) fn find_mod(key: u32) -> Option<u64> {
     find(MODS, key)
 }
 
+/// The game's map of looks (what a livery's part draws: its mask and picture), entries as the mods' ones.
+const LOOKS: u64 = 0x856_81B0;
+
+/// The loaded look `key`'s entry in the game's looks map (its data record at +0x10).
+pub(crate) fn find_look(key: u32) -> Option<u64> {
+    find(LOOKS, key)
+}
+
 /// The loaded entry with `key` in the game's map at `map` (sorted offsets from the pool's base).
 fn find(map: u64, key: u32) -> Option<u64> {
     let b = base();

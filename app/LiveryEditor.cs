@@ -55,6 +55,7 @@ namespace ManualVI
             public Color BaseColour;
             public Bitmap BaseImage;
             public string BaseKind;
+            public bool Paint;
             public List<Layer> Layers;
             public int Chosen;
         }
@@ -102,9 +103,16 @@ namespace ManualVI
         Color baseColour = Color.FromArgb(226, 228, 232);
         Bitmap baseImage;                           // null: the plain colour
         string baseKind = "colour";                 // colour, game (the game's own livery), file (a picture of the user's), grid
+        // The car keeps its paint from the game: the sheet is saved clear where nothing is drawn, and the
+        // background's colour is only what the car is shown in here.
+        bool gamePaint = true;
+        UiCheck paintBox;
+        UiButton baseButton;
         readonly Bitmap[] baseScaled = new Bitmap[2];   // ... at the sheet view's size, and at the car's
         Bitmap baseScaledOf;
         Bitmap guide;                               // the game's own livery
+        Bitmap planShown;                           // the car's plan at the size of the sheet's view
+        CarMesh planOf;
         readonly List<Layer> layers = new List<Layer>();
         Layer sel;
         bool dragging, syncing, listShown = true;
@@ -132,7 +140,7 @@ namespace ManualVI
         readonly Canvas canvas;
         readonly Panel noModel, strip, strip2;
         readonly UiPanel side;
-        readonly UiButton tab3D, tabSheet, gameButton, undoButton, redoButton, colourButton, fontButton, exportButton;
+        readonly UiButton tab3D, tabSheet, gameButton, undoButton, redoButton, colourButton, fontButton, exportButton, planButton, fileButton;
         readonly UiButton[] views = new UiButton[5];
         readonly UiCheck guideBox, gridBox, flipBox, boldBox, outlineBox, advBox;
         readonly TextBox textBox;
@@ -251,9 +259,13 @@ namespace ManualVI
                 Say(L("شبكة التجربة على السيارة: كل خانة باسمها. فعّل «خانات الشبكة» عشان تبقى الأسماء وأنت تصمم.",
                       "The test grid is on the car: each cell by its name. Tick \"Grid cells\" to keep the names while you design."));
             };
-            Chip(strip2, L("صورة كاملة...", "Whole picture...")).Click += (s, e) => UseFile();
+            fileButton = Chip(strip2, L("صورة كاملة...", "Whole picture..."));
+            fileButton.Click += (s, e) => UseFile();
             exportButton = Chip(strip2, L("صدّر png...", "Export a png..."));
-            exportButton.Click += (s, e) => Export();
+            exportButton.Click += (s, e) => Export(false);
+            // The same with the car's plan drawn over it, for drawing in a paint program.
+            planButton = Chip(strip2, L("صدّر مع المخطط...", "Export with plan..."));
+            planButton.Click += (s, e) => Export(true);
 
             // ---- The side: the steps, top to bottom ----------------------------------------------------------
             side = new UiPanel { BackColor = Back, Radius = Z(12) };
@@ -264,7 +276,20 @@ namespace ManualVI
 
             int y = 40;
             Card(y, 84); Head("1", L("الخلفية", "The background"), y + 10);
-            var baseButton = Btn(L("لون الخلفية...", "Background colour..."), 0, y + 42, 124, 32, false);
+            // (On the heading's row, at its far end.)
+            paintBox = Check(L("اللون من صبغ اللعبة", "Paint from the game"), 150, y + 9, 174, 24);
+            paintBox.CheckedChanged += (s, e) =>
+            {
+                if (syncing) return;
+                Mark(null);
+                SetPaint(paintBox.Checked);
+                Touch();
+                Say(gamePaint
+                    ? L("السيارة تبقى بصبغها من اللعبة، وتصميمك يركب فوقه مثل الستكرات. اللون اللي هنا للمعاينة بس.",
+                        "The car keeps its paint from the game, and your design sits on it like stickers. The colour here is only a preview.")
+                    : L("الخلفية تغطي السيارة كلها بلونها.", "The background covers the whole car with its colour."));
+            };
+            baseButton = Btn(L("لون الخلفية...", "Background colour..."), 0, y + 42, 124, 32, false);
             baseButton.Click += (s, e) => PickBase(baseButton);
             Btn(L("تلبيسة اللعبة", "Game's livery"), 130, y + 42, 104, 32, false).Click += (s, e) => UseGame();
             Btn(L("ابدأ من جديد", "Start over"), 240, y + 42, 84, 32, false).Click += (s, e) => StartOver();
@@ -356,6 +381,7 @@ namespace ManualVI
             }
             Say(L("في القراج: تجميل ← إبداعات ويلي ← «My Livery» (تلبيستي). التغيير يبان بعد تشغيل اللعبة من جديد.",
                   "In the garage: Cosmetics > Willie's Creations > \"My Livery\". A change shows after the game is started again."));
+            SetPaint(gamePaint);
             Sync();
             noModelText = L("جاري تحميل مجسم السيارة...", "Loading the car's body...");
             Resize += (s, e) => Place();
@@ -367,6 +393,7 @@ namespace ManualVI
             {
                 tick.Stop(); tick.Dispose();
                 if (shown != null) { shown.Dispose(); shown = null; }
+                if (planShown != null) { planShown.Dispose(); planShown = null; }
             };
         }
 
@@ -483,8 +510,8 @@ namespace ManualVI
             put(gridBox, ar ? 108 : 94); put(guideBox, ar ? 102 : 100);
             cy = cy2; ch = Z(30);
             cx += Z(4);
-            foreach (Control c in strip2.Controls) if (c is UiButton && c != tab3D && c != tabSheet) put(c, c == exportButton ? 104 : ar ? 96 : 112);
-            guideBox.Visible = guide != null;
+            foreach (Control c in strip2.Controls) if (c is UiButton && c != tab3D && c != tabSheet) put(c, c == planButton ? (ar ? 118 : 126) : c == exportButton ? (ar ? 88 : 100) : c == fileButton ? (ar ? 96 : 110) : ar ? 84 : 80);
+            guideBox.Visible = guide != null || mesh != null;
             tab3D.Checked = mainIs3D; tabSheet.Checked = !mainIs3D;
             tab3D.Enabled = scene != null;
 
@@ -524,7 +551,7 @@ namespace ManualVI
         // ---- Stepping back and forth ------------------------------------------------------------------------
         State Keep()
         {
-            return new State { BaseColour = baseColour, BaseImage = baseImage, BaseKind = baseKind, Layers = layers.Select(l => l.Clone()).ToList(), Chosen = sel == null ? -1 : layers.IndexOf(sel) };
+            return new State { BaseColour = baseColour, BaseImage = baseImage, BaseKind = baseKind, Paint = gamePaint, Layers = layers.Select(l => l.Clone()).ToList(), Chosen = sel == null ? -1 : layers.IndexOf(sel) };
         }
 
         // Called before the design is changed: the design as it is now can be stepped back to. A run of small
@@ -552,6 +579,7 @@ namespace ManualVI
             from.RemoveAt(from.Count - 1);
             markKey = null;
             baseColour = st.BaseColour; baseImage = st.BaseImage; baseKind = st.BaseKind;
+            SetPaint(st.Paint);
             layers.Clear();
             foreach (var l in st.Layers) layers.Add(l.Clone());
             sel = st.Chosen >= 0 && st.Chosen < layers.Count ? layers[st.Chosen] : null;
@@ -784,6 +812,17 @@ namespace ManualVI
         }
 
         // ---- The background ---------------------------------------------------------------------------------
+        // Whether the car keeps the game's paint; the box and the colour button's name follow.
+        void SetPaint(bool on)
+        {
+            gamePaint = on;
+            bool was = syncing;
+            syncing = true;
+            if (paintBox != null) paintBox.Checked = on;
+            syncing = was;
+            if (baseButton != null) baseButton.Text = on ? L("لون المعاينة...", "Preview colour...") : L("لون الخلفية...", "Background colour...");
+        }
+
         void SetBase(Bitmap b, string kind)
         {
             baseImage = b;
@@ -827,6 +866,7 @@ namespace ManualVI
             Mark(null);
             layers.Clear();
             sel = null;
+            SetPaint(true);
             SetBase(null, "colour");
             Relist();
             Say(L("رجعت السيارة فاضية. لو غيرت رأيك اضغط «رجوع».", "The car is plain again. Press \"Undo\" if you change your mind."));
@@ -839,7 +879,14 @@ namespace ManualVI
             {
                 float k = Math.Min(1f, most / (float)Math.Max(img.Width, img.Height));
                 var b = new Bitmap(Math.Max(1, (int)(img.Width * k)), Math.Max(1, (int)(img.Height * k)), PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(b)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(img, 0, 0, b.Width, b.Height); }
+                // (Pixel on pixel: without the half-pixel setting a picture comes in moved by half a pixel.)
+                using (var g = Graphics.FromImage(b))
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.InterpolationMode = b.Width == img.Width && b.Height == img.Height ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(img, new Rectangle(0, 0, b.Width, b.Height), 0, 0, img.Width, img.Height, GraphicsUnit.Pixel);
+                }
                 return b;
             }
         }
@@ -854,14 +901,63 @@ namespace ManualVI
         {
             string f = PickFile();
             if (f == null) return;
+            // The picture may hold the whole design as it was exported: the items still in the editor would
+            // then lie over it a second time.
+            bool drop = false;
+            if (layers.Count > 0)
+            {
+                var opts = ar ? MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading : 0;
+                var answer = MessageBox.Show(this, L("العناصر اللي أضفتها بالمحرر باقية وبتركب فوق الصورة.\n\nإذا الصورة فيها تصميمك كامل (صدّرتها من هنا وعدّلتها) اضغط «نعم» وتنشال العناصر عشان ما تتكرر.\nاضغط «لا» إذا تبيها تبقى فوق الصورة.",
+                    "The items you added in the editor are still here and will lie over the picture.\n\nIf the picture holds your whole design (you exported it from here and changed it), press Yes and the items are taken away, so that nothing shows twice.\nPress No to keep them over the picture."),
+                    Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1, opts);
+                if (answer == DialogResult.Cancel) return;
+                drop = answer == DialogResult.Yes;
+            }
+            UseFileAt(f, drop);
+        }
+
+        // The picture `f` as the whole sheet; dropItems: the editor's items go (the picture has them). A
+        // picture drawn on an exported plan comes in without the plan.
+        void UseFileAt(string f, bool dropItems)
+        {
             try
             {
+                bool whole;
+                using (var img = Image.FromFile(f)) whole = img.Width == S && img.Height == S;
                 var b = Read(f, S);
+                bool plain = mesh != null && Unplan(b, !whole);
                 Mark(null);
+                if (dropItems) { layers.Clear(); sel = null; Relist(); }
                 SetBase(b, "file");
-                Say(L("الصورة الكاملة تتمدد على اللوحة كلها. أحسن شي صورة مربعة 2048×2048 مرسومة على الدليل.", "A whole picture is stretched over the sheet. Best: a square 2048×2048 picture drawn over the guide."));
+                Say(plain
+                    ? L("دخلت الصورة وانشال منها مخطط السيارة: اللي بيدخل اللعبة رسمك بس.", "The picture is in, and the car's plan was taken off it: only your drawing goes into the game.")
+                    : L("الصورة الكاملة تتمدد على اللوحة كلها. أحسن شي صورة 2048×2048 مرسومة على مخطط السيارة.", "A whole picture is stretched over the sheet. Best: a 2048×2048 picture drawn on the car's plan."));
             }
             catch { Say(L("ما قدرت أفتح الصورة.", "The picture could not be opened.")); }
+        }
+
+        // The names on the plan: left, right, front, rear, roof, bonnet, boot.
+        static readonly string[] PlanAr = { "يسار", "يمين", "قدام", "ورا", "السقف", "الكبوت", "الشنطة" }, PlanEn = { "Left", "Right", "Front", "Rear", "Roof", "Bonnet", "Boot" };
+
+        // Takes the car's plan off a picture drawn on an exported one (false: there was none on it). The plan
+        // may have been written in either language. changed: the picture was made larger or smaller since.
+        bool Unplan(Bitmap b, bool changed)
+        {
+            int w = b.Width, h = b.Height;
+            bool[] lines;
+            using (var one = CarPlan.Draw(mesh, w, h, PlanAr))
+            using (var two = CarPlan.Draw(mesh, w, h, PlanEn))
+                lines = CarPlan.Lines(new[] { one, two }, w, h, changed);
+            var px = new int[w * h];
+            var d = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                System.Runtime.InteropServices.Marshal.Copy(d.Scan0, px, 0, px.Length);
+                if (!CarPlan.Strip(px, w, h, lines, changed)) return false;
+                System.Runtime.InteropServices.Marshal.Copy(px, 0, d.Scan0, px.Length);
+                return true;
+            }
+            finally { b.UnlockBits(d); }
         }
 
         void LoadGuide()
@@ -1302,7 +1398,9 @@ namespace ManualVI
             float k = n / (float)S;
             using (var g = Graphics.FromImage(sf.Bmp))
             {
-                g.Clear(baseColour);
+                // (The saved sheet stays clear where the car keeps its paint; on the screen the colour stands for it.)
+                if (gamePaint && !marks && fine) g.Clear(Color.Transparent);
+                else g.Clear(baseColour);
                 if (baseImage != null)
                 {
                     int slot = fine ? 1 : 0;
@@ -1376,6 +1474,21 @@ namespace ManualVI
                     ia.SetColorMatrix(new ColorMatrix { Matrix33 = baseImage == null && layers.Count == 0 ? 0.55f : 0.32f });
                     g.DrawImage(guide, new Rectangle(0, 0, n, n), 0, 0, guide.Width, guide.Height, GraphicsUnit.Pixel, ia);
                 }
+            if (mesh != null && guideBox.Checked && advBox.Checked)
+            {
+                // The car's plan too (made once for a size of the sheet's view).
+                if (planShown == null || planShown.Width != n || planOf != mesh)
+                {
+                    if (planShown != null) planShown.Dispose();
+                    planShown = CarPlan.Draw(mesh, n, n, ar ? PlanAr : PlanEn);
+                    planOf = mesh;
+                }
+                using (var ia = new ImageAttributes())
+                {
+                    ia.SetColorMatrix(new ColorMatrix { Matrix33 = 0.75f });
+                    g.DrawImage(planShown, new Rectangle(0, 0, n, n), 0, 0, n, n, GraphicsUnit.Pixel, ia);
+                }
+            }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (mainIs3D)
                 using (var pen = new Pen(Color.FromArgb(200, Theme.Accent), 2f)) g.DrawRectangle(pen, 1, 1, n - 2, n - 2);
@@ -1389,18 +1502,38 @@ namespace ManualVI
             return sf;
         }
 
-        void Export()
+        // plan: with the car's plan drawn over the design (see CarPlan).
+        void Export(bool plan)
         {
-            using (var d = new SaveFileDialog { Filter = "PNG|*.png", FileName = car.Shown + " livery.png" })
+            if (plan && mesh == null) { Say(L("المخطط يحتاج مجسم السيارة (ملفات اللعبة).", "The plan needs the car's body (the game's files).")); return; }
+            using (var d = new SaveFileDialog { Filter = "PNG|*.png", FileName = car.Shown + (plan ? " plan.png" : " livery.png") })
             {
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                try
-                {
-                    using (var sf = Compose()) sf.Bmp.Save(d.FileName, ImageFormat.Png);
-                    Say(L("انحفظت الصورة. عدّلها في أي برنامج رسم ورجّعها من «صورة كاملة».", "Picture written. Change it in any paint program and bring it back with \"Whole picture\"."));
-                }
-                catch (Exception ex) { Say(ex.Message); }
+                if (!ExportTo(d.FileName, plan) || !plan) return;
+                var opts = ar ? MessageBoxOptions.RightAlign | MessageBoxOptions.RtlReading : 0;
+                MessageBox.Show(this, L("انحفظت الصورة ومعها مخطط السيارة: الخطوط الوردية هي حدود قطع البدي، والأسماء تبين كل جهة.\n\n• افتحها في برنامج يحفظ الشفافية (فوتوشوب، GIMP، Krita، Paint.NET) وارسم عليها.\n• خل مقاسها 2048×2048 واحفظها PNG.\n• ما تحتاج تمسح الخطوط: رجّع الصورة من «صورة كاملة» والمخطط ينشال لحاله، واللي يدخل اللعبة رسمك بس.\n• الأماكن الفاضية (الشفافة) يبان فيها صبغ السيارة من اللعبة.",
+                    "The picture is written with the car's plan on it: the pink lines are the edges of the body's pieces, and the names tell each side.\n\n• Open it in a program that keeps clear pixels (Photoshop, GIMP, Krita, Paint.NET) and draw on it.\n• Keep it 2048×2048 and save it as a PNG.\n• No need to rub the lines out: bring the picture back with \"Whole picture\" and the plan comes off by itself, so only your drawing goes into the game.\n• Where nothing is drawn (clear), the car's paint from the game shows."),
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, opts);
             }
+        }
+
+        bool ExportTo(string file, bool plan)
+        {
+            try
+            {
+                using (var sf = Compose())
+                {
+                    if (plan)
+                        using (var lines = CarPlan.Draw(mesh, S, S, ar ? PlanAr : PlanEn))
+                        using (var g = Graphics.FromImage(sf.Bmp)) g.DrawImageUnscaled(lines, 0, 0);
+                    sf.Bmp.Save(file, ImageFormat.Png);
+                }
+                Say(plan
+                    ? L("انحفظت الصورة مع مخطط السيارة. ارسم عليها ورجّعها من «صورة كاملة»: المخطط ينشال لحاله.", "Written with the car's plan. Draw on it and bring it back with \"Whole picture\": the plan comes off by itself.")
+                    : L("انحفظت الصورة. عدّلها في أي برنامج رسم ورجّعها من «صورة كاملة».", "Picture written. Change it in any paint program and bring it back with \"Whole picture\"."));
+                return true;
+            }
+            catch (Exception ex) { Say(ex.Message); return false; }
         }
 
         // ---- The design, kept with its items still apart ----------------------------------------------------
@@ -1448,6 +1581,7 @@ namespace ManualVI
                 var all = new Dictionary<string, object>();
                 all["version"] = 1;
                 all["background"] = baseKind;
+                all["paint"] = gamePaint;
                 all["colour"] = Hex(baseColour);
                 all["items"] = items;
                 if (baseKind == "file" && baseImage != null) baseImage.Save(Path.Combine(dir, "background.png"), ImageFormat.Png);
@@ -1498,6 +1632,8 @@ namespace ManualVI
                 baseColour = Unhex(all["colour"], baseColour);
                 baseImage = back;
                 baseKind = back == null ? "colour" : kind;
+                // (A design from before there was the choice covered the car.)
+                SetPaint(all.ContainsKey("paint") && all["paint"] is bool && (bool)all["paint"]);
                 layers.Clear();
                 layers.AddRange(found);
                 sel = null;
@@ -1511,18 +1647,21 @@ namespace ManualVI
         // The car wearing the saved sheet, as the small picture of the liveries page. (Without it the page shows the sheet.)
         void KeepPicture(Bitmap full)
         {
-            if (mesh != null) { WritePicture(mesh, car, full); return; }
+            if (mesh != null) { WritePicture(mesh, car, full, baseColour); return; }
             try { string file = Liveries.CarPictureOf(car); if (File.Exists(file)) File.Delete(file); } catch { }
         }
 
         // The car wearing a sheet, written as the picture its card shows.
-        internal static void WritePicture(CarMesh mesh, LiveryCar car, Bitmap full)
+        // The car's own paint, where the sheet is clear, as shown in such pictures.
+        internal static readonly Color PlainPaint = Color.FromArgb(226, 228, 232);
+
+        internal static void WritePicture(CarMesh mesh, LiveryCar car, Bitmap full, Color? paint = null)
         {
             try
             {
                 using (var small = new Bitmap(P, P, PixelFormat.Format32bppPArgb))
                 {
-                    using (var g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(full, 0, 0, P, P); }
+                    using (var g = Graphics.FromImage(small)) { g.Clear(paint ?? PlainPaint); g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(full, 0, 0, P, P); }
                     var bits = small.LockBits(new Rectangle(0, 0, P, P), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
                     try
                     {
@@ -1571,7 +1710,7 @@ namespace ManualVI
             {
                 using (var sf = Compose())
                 {
-                    err = Liveries.Save(car, sf.Bmp);
+                    err = Liveries.Save(car, sf.Bmp, gamePaint);
                     if (err == null) { KeepPicture(sf.Bmp); SaveDesign(); }
                 }
             }

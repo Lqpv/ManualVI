@@ -194,6 +194,209 @@ namespace ManualVI
         }
     }
 
+    // The car's plan on the sheet: the edges of the body's pieces and its sharp folds as thin hard lines of one
+    // colour, with the main faces named. A drawing aid for paint programs: written over an exported sheet,
+    // and taken off again when the sheet comes back (the lines' places are known, so what is under them is
+    // made up from beside them).
+    static class CarPlan
+    {
+        public static readonly System.Drawing.Color Ink = System.Drawing.Color.FromArgb(255, 255, 0, 255);
+        // Faces that meet at more than this fold are drawn apart (the cosine of the angle between them).
+        const float Fold = 0.80f;
+
+        class Side { public int Tri, Count; public bool Folded; public float U0, V0, U1, V1; }
+
+        // The plan as a picture, w x h: clear, the lines and names in Ink. names: left, right, front, rear,
+        // roof, bonnet, boot (null: no names).
+        public static System.Drawing.Bitmap Draw(CarMesh mesh, int w, int h, string[] names)
+        {
+            var uv = new List<float>();         // six numbers a triangle
+            var face = new List<float>();       // its normal (3), its size on the car, its middle on the car (3)
+            foreach (var part in mesh.Parts)
+            {
+                if (part.Kind != CarPart.Body || part.Loose) continue;
+                float[] P = part.P, T = part.T; int[] I = part.I;
+                for (int t = 0; t < I.Length; t += 3)
+                {
+                    int a = I[t], b = I[t + 1], c = I[t + 2];
+                    float ua = T[a * 2], va = T[a * 2 + 1], ub = T[b * 2], vb = T[b * 2 + 1], uc = T[c * 2], vc = T[c * 2 + 1];
+                    if (Out(ua) || Out(va) || Out(ub) || Out(vb) || Out(uc) || Out(vc)) continue;
+                    float on = (ub - ua) * (vc - va) - (uc - ua) * (vb - va);
+                    if (on > -1e-9f && on < 1e-9f) continue;
+                    float x1 = P[b * 3] - P[a * 3], y1 = P[b * 3 + 1] - P[a * 3 + 1], z1 = P[b * 3 + 2] - P[a * 3 + 2];
+                    float x2 = P[c * 3] - P[a * 3], y2 = P[c * 3 + 1] - P[a * 3 + 1], z2 = P[c * 3 + 2] - P[a * 3 + 2];
+                    float nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2;
+                    float len = (float)Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                    if (len < 1e-12f) continue;
+                    // (Turned the way the sheet sees it: a mirrored piece of the sheet has its corners the other way round.)
+                    float turn = on < 0 ? -1 : 1;
+                    uv.AddRange(new[] { ua, va, ub, vb, uc, vc });
+                    face.AddRange(new[] { nx / len, ny / len, nz / len, len / 2 * turn, (P[a * 3] + P[b * 3] + P[c * 3]) / 3, (P[a * 3 + 1] + P[b * 3 + 1] + P[c * 3 + 1]) / 3, (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3 });
+                }
+            }
+            int count = uv.Count / 6;
+            // Triangles that share a side on the sheet are one piece.
+            var root = new int[count];
+            for (int i = 0; i < count; i++) root[i] = i;
+            var sides = new Dictionary<long, Side>();
+            for (int t = 0; t < count; t++)
+                for (int e = 0; e < 3; e++)
+                {
+                    float u0 = uv[t * 6 + e * 2], v0 = uv[t * 6 + e * 2 + 1], u1 = uv[t * 6 + (e + 1) % 3 * 2], v1 = uv[t * 6 + (e + 1) % 3 * 2 + 1];
+                    long p0 = Spot(u0, v0), p1 = Spot(u1, v1);
+                    if (p0 == p1) continue;
+                    long key = p0 < p1 ? p0 << 28 | p1 : p1 << 28 | p0;
+                    Side s;
+                    if (!sides.TryGetValue(key, out s)) { sides[key] = new Side { Tri = t, Count = 1, U0 = u0, V0 = v0, U1 = u1, V1 = v1 }; continue; }
+                    s.Count++;
+                    int o = s.Tri;
+                    if (face[t * 7] * face[o * 7] + face[t * 7 + 1] * face[o * 7 + 1] + face[t * 7 + 2] * face[o * 7 + 2] < Fold) s.Folded = true;
+                    int ra = Find(root, t), rb = Find(root, o);
+                    if (ra != rb) root[ra] = rb;
+                }
+
+            var bmp = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = System.Drawing.Graphics.FromImage(bmp))
+            using (var pen = new System.Drawing.Pen(Ink, 1f))
+            using (var ink = new System.Drawing.SolidBrush(Ink))
+            {
+                g.Clear(System.Drawing.Color.Transparent);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
+                foreach (var s in sides.Values)
+                    if (s.Count == 1 || s.Folded) g.DrawLine(pen, (int)(s.U0 * w), (int)(s.V0 * h), (int)(s.U1 * w), (int)(s.V1 * h));
+                if (names != null)
+                {
+                    // Each piece's size and middle on the sheet, and the way it faces on the car.
+                    var sum = new Dictionary<int, double[]>();
+                    for (int t = 0; t < count; t++)
+                    {
+                        int r = Find(root, t);
+                        double[] v;
+                        if (!sum.TryGetValue(r, out v)) sum[r] = v = new double[10];
+                        double on = Math.Abs((uv[t * 6 + 2] - uv[t * 6]) * (uv[t * 6 + 5] - uv[t * 6 + 1]) - (uv[t * 6 + 4] - uv[t * 6]) * (uv[t * 6 + 3] - uv[t * 6 + 1])) / 2;
+                        double size = Math.Abs(face[t * 7 + 3]), turn = face[t * 7 + 3] < 0 ? -1 : 1;
+                        v[0] += on;
+                        v[1] += on * (uv[t * 6] + uv[t * 6 + 2] + uv[t * 6 + 4]) / 3;
+                        v[2] += on * (uv[t * 6 + 1] + uv[t * 6 + 3] + uv[t * 6 + 5]) / 3;
+                        v[3] += size * turn * face[t * 7]; v[4] += size * turn * face[t * 7 + 1]; v[5] += size * turn * face[t * 7 + 2];
+                        v[6] += size; v[7] += size * face[t * 7 + 4]; v[8] += size * face[t * 7 + 5]; v[9] += size * face[t * 7 + 6];
+                    }
+                    double midY = (mesh.Lo[1] + mesh.Hi[1]) / 2, tall = mesh.Hi[2] - mesh.Lo[2];
+                    using (var font = Theme.Make(Math.Max(11f, 30f * w / 2048), 1))
+                    using (var centre = new System.Drawing.StringFormat { Alignment = System.Drawing.StringAlignment.Center, LineAlignment = System.Drawing.StringAlignment.Center })
+                        foreach (var v in sum.Values)
+                        {
+                            // (Only the large pieces: a name does not fit on a strip.)
+                            if (v[0] < 0.01 || v[6] <= 0) continue;
+                            double nx = v[3], ny = v[4], nz = v[5], len = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                            if (len < 1e-9) continue;
+                            // (The normals as counted here may all point inward: the car's middle tells.)
+                            double cx = v[7] / v[6], cy = v[8] / v[6], cz = v[9] / v[6];
+                            nx /= len; ny /= len; nz /= len;
+                            string name;
+                            if (Math.Abs(nz) >= Math.Abs(nx) && Math.Abs(nz) >= Math.Abs(ny))
+                            {
+                                if (cz < mesh.Lo[2] + tall * 0.35) continue;      // the underside
+                                name = cz > mesh.Lo[2] + tall * 0.8 ? names[4] : cy > midY ? names[5] : names[6];
+                            }
+                            else if (Math.Abs(nx) >= Math.Abs(ny)) name = cx < (mesh.Lo[0] + mesh.Hi[0]) / 2 ? names[0] : names[1];
+                            else name = cy > midY ? names[2] : names[3];
+                            g.DrawString(name, font, ink, (float)(v[1] / v[0] * w), (float)(v[2] / v[0] * h), centre);
+                        }
+                }
+            }
+            return bmp;
+        }
+
+        // In the lines' colour, or near it.
+        static bool Inked(int p) { return (p >> 24 & 255) >= 16 && (p >> 16 & 255) >= 200 && (p & 255) >= 200 && (p >> 8 & 255) <= 90; }
+        static bool Out(float v) { return v < -0.001f || v > 1.001f; }
+        static long Spot(float u, float v) { return (long)Math.Round(u * 8192) << 14 | (long)Math.Round(v * 8192); }
+        static int Find(int[] root, int i) { while (root[i] != i) { root[i] = root[root[i]]; i = root[i]; } return i; }
+
+        // Where the plans' lines are (any of the plans given), a byte a pixel; wide: and the pixels around them
+        // (for a picture that was made larger or smaller since).
+        public static bool[] Lines(IList<System.Drawing.Bitmap> plans, int w, int h, bool wide)
+        {
+            var on = new bool[w * h];
+            var px = new int[w * h];
+            foreach (var plan in plans)
+            {
+                var d = plan.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                System.Runtime.InteropServices.Marshal.Copy(d.Scan0, px, 0, px.Length);
+                plan.UnlockBits(d);
+                for (int i = 0; i < px.Length; i++) if ((px[i] >> 24) != 0) on[i] = true;
+            }
+            if (!wide) return on;
+            // (Two pixels each way: a line made larger and smaller again is a soft band.)
+            var more = new bool[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (!on[y * w + x]) continue;
+                    for (int dy = -2; dy <= 2; dy++)
+                        for (int dx = -2; dx <= 2; dx++)
+                        {
+                            int qx = x + dx, qy = y + dy;
+                            if (qx >= 0 && qy >= 0 && qx < w && qy < h) more[qy * w + qx] = true;
+                        }
+                }
+            return more;
+        }
+
+        // Takes the plan off a picture (px: a pixel an int, alpha first, not multiplied). False when the
+        // picture has no plan on it (it is left as it is). A pixel on a line is kept when it looks like one
+        // beside the line (something was painted over the line there); else it becomes what is beside it.
+        // soft: the picture was made larger or smaller since, so the lines have soft edges in their colour
+        // (in a picture kept at its size, that colour beside a line is the user's own paint).
+        public static bool Strip(int[] px, int w, int h, bool[] lines, bool soft)
+        {
+            int all = 0, inked = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                if (!lines[i]) continue;
+                all++;
+                int p = px[i];
+                if (Inked(p)) inked++;
+            }
+            if (all == 0 || inked * 50L < all) return false;
+            var was = (int[])px.Clone();
+            const int Near = 22;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    if (!lines[i]) continue;
+                    int p = was[i], pa = p >> 24 & 255, pr = (p >> 16 & 255) * pa / 255, pg = (p >> 8 & 255) * pa / 255, pb = (p & 255) * pa / 255;
+                    bool like = false, found = false;
+                    long sa = 0, sr = 0, sg = 0, sb = 0, n = 0;
+                    for (int r = 1; r <= 12 && !found; r++)
+                    {
+                        for (int qy = Math.Max(0, y - r); qy <= Math.Min(h - 1, y + r); qy++)
+                            for (int qx = Math.Max(0, x - r); qx <= Math.Min(w - 1, x + r); qx++)
+                            {
+                                // (Only the ring: the rings inside had nothing.)
+                                if (Math.Max(Math.Abs(qx - x), Math.Abs(qy - y)) != r) continue;
+                                int j = qy * w + qx;
+                                // (A pixel in the lines' colour beside a line is the line's own soft edge: it tells nothing.)
+                                if (lines[j] || (soft && Inked(was[j]))) continue;
+                                int q = was[j], qa = q >> 24 & 255, qr = (q >> 16 & 255) * qa / 255, qg = (q >> 8 & 255) * qa / 255, qb = (q & 255) * qa / 255;
+                                if (Math.Abs(qa - pa) <= Near && Math.Abs(qr - pr) <= Near && Math.Abs(qg - pg) <= Near && Math.Abs(qb - pb) <= Near) like = true;
+                                sa += qa; sr += qr; sg += qg; sb += qb; n++;
+                            }
+                        found = n > 0;
+                    }
+                    // (Lines close together leave nothing between them to go by: a pixel still in their colour goes.)
+                    if (!found) { if (Inked(p)) px[i] = 0; continue; }
+                    if (like) continue;
+                    int a = (int)(sa / n);
+                    px[i] = a == 0 ? 0 : a << 24 | (int)Math.Min(255, sr * 255 / sa) << 16 | (int)Math.Min(255, sg * 255 / sa) << 8 | (int)Math.Min(255, sb * 255 / sa);
+                }
+            return true;
+        }
+    }
+
     static class CarPaint
     {
         [ThreadStatic] static float[] sx, sy, sd;
@@ -292,7 +495,9 @@ namespace ManualVI
                             if (alpha == 0) continue;
                             uint dst = (uint)px[row + qx], keep = 255 - alpha;
                             uint r = ((o >> 16) & 255) + ((dst >> 16) & 255) * keep / 255, gg = ((o >> 8) & 255) + ((dst >> 8) & 255) * keep / 255, bl = (o & 255) + (dst & 255) * keep / 255;
-                            px[row + qx] = unchecked((int)(0xFF000000u | Math.Min(255u, r) << 16 | Math.Min(255u, gg) << 8 | Math.Min(255u, bl)));
+                            // (The sheet may be clear under the sticker: its own cover is kept too.)
+                            uint cover = alpha + (dst >> 24) * keep / 255;
+                            px[row + qx] = unchecked((int)(Math.Min(255u, cover) << 24 | Math.Min(255u, r) << 16 | Math.Min(255u, gg) << 8 | Math.Min(255u, bl)));
                         }
                     }
                 }

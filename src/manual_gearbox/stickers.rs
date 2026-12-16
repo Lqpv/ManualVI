@@ -284,6 +284,7 @@ fn worker(image: usize) {
         }
         refresh(&mut seen);
         super::livery::refresh();
+        super::livery::patch();
         let ready = READY.lock().map(|r| *r).unwrap_or([None; N]);
         for (i, r) in ready.iter().enumerate() {
             if r.is_some() && COLOURED[i].load(Relaxed) < LOOK_TRIES {

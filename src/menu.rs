@@ -721,6 +721,8 @@ pub fn start() {
             manual_gearbox::shop::install();
             // Every style's options in any garage, and the drift setup.
             manual_gearbox::kits::install();
+            // A livery of the user's over the car's own paint.
+            manual_gearbox::livery::install();
             // Ride height from the garage's list.
             manual_gearbox::susp::install();
             let now = Instant::now();

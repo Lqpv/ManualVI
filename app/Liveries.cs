@@ -28,6 +28,9 @@ namespace ManualVI
         // file offset, compressed bytes, unpacked bytes, and the place in the texture.
         public long[] Offset;
         public int[] Packed, Size, Place;
+        // The look that draws the picture, the picture's own name in the database, and the look's stock mask.
+        public uint Look;
+        public ulong Picture, Mask;
 
         public string Shown { get { return Name.Substring(0, 1) + Name.Substring(1).ToLowerInvariant().Replace('_', ' '); } }
     }
@@ -144,6 +147,113 @@ namespace ManualVI
             "ZION2 ad4ed9ec 0 315a3f00:6f00:10000:0 315aae00:ec00:20000:65536 315b9a00:2be00:80000:196608 315e5800:81300:200000:720896",
         };
 
+        // car, its livery's look, the picture's name, and the look's mask where it is not the usual one. (The
+        // usual mask is a plain texture that lets the picture cover the whole car.)
+        const ulong UsualMask = 0xaf7fe166c575ae7aUL;
+        static readonly string[] LookTable = {
+            "AKANE 04f69e81 842fe577604e4190",
+            "ALEUTIAN 3c93a24d aff6e58703778d80",
+            "ALLANDER e9344877 1a8a6bd954533508",
+            "ANIMUS 86383495 33014d8a3e358980",
+            "ARCTURUS df8b088f 7d2a50ca984c142a",
+            "ASTEROPE2 ab4ddea2 9bd2ddfa399dda23",
+            "ASTRON 8073858f 0472e46e29c4664c",
+            "BALLER2 b31c76c0 18dfcd101753e6ce",
+            "BALLER8 d98ca8a3 6732133ce1aa0d19",
+            "BANDITO 7715a462 f377894669b680dc",
+            "BANSHEE 27181a5b 2b7cc4f48c17a7ea",
+            "BFINJECTION4 78c089dc c931d42301b43b71",
+            "BISON 5c228d00 fba7bcd54976eb2c",
+            "BISON1800 da96c416 a156bdde4ccf3383",
+            "BISON3800 c54c091e 0d86eed1af18388d 49a2cb31ebba774b",
+            "BISON4 ca9851b9 8664129920f640c9",
+            "BLISTA2 de5cb68e cc97b041ca7f1f11",
+            "BUCCANEER 268aaa50 8153c9e2c39495e6",
+            "BUFFALO 89f39f75 8e9420e8cf173c08",
+            "BURRITO 07b1420b ebbe5ded125c742a",
+            "CARACARA4X4 6223225f 1ec1ab188595fe41",
+            "CARBONIZZARE fa74c47b bfc9412e1cb1c648",
+            "CHAVOSXS 5bd3fdf2 fdf4cf90b43fef10",
+            "COMET7 639c6fb6 8e07a57321a13da5",
+            "COMETRETRO 4386fccc 9f940b3bdbd45d07",
+            "CONTENDER 5d6a7555 5e70c3bb7e759179",
+            "COQUETTE e7c12748 ffa3ce3220da5387",
+            "CRAWLER d7de2003 f54f1751c60f7e1f",
+            "DECLASSE500 3a481cea bfd1636afb11bb9e",
+            "DEVIANT 9846764c 8d46955858189830",
+            "DOMINATOR9 49631748 1e75adeec849b9a8",
+            "DOMINATORBUGGY 4953a097 bdf2af849a721095",
+            "DOMINATORCLASSIC 782b2462 c225f254eec723d9",
+            "DRAFTER 2d98fae6 34d556dfbeaf6b67",
+            "DUBSTA a80bf567 d45f7d89c2f09154",
+            "EMPEROR 45af6121 3311d986450c8eef",
+            "FEROCI 0279c2c9 bf6222e86a3f5cab",
+            "FR36 7c9b7c5b 37609c199b9c79bc",
+            "FURIA e6011556 97bea2891f311b9f",
+            "GANADO 2a40b809 464f08a092131088",
+            "GAUNTLET4 3809d4ce 6af94b3e9b0f3a06",
+            "GAUNTLET5 cf320b7b 48c6a59e6c34f163",
+            "GRANGER 1e8617ea 7211621723635f41",
+            "GRESLEYXT d6402e61 f6ca6d1b4fbefefa",
+            "GRETA b13d0a2f 657943fc58fed1fa",
+            "GROWLER ec6053a3 c37f47c23f4babd7",
+            "HELLION df837425 6478b2c5e818fd90",
+            "HERMES cc9e1033 95e66d13a53b4325",
+            "HUSTLER 341426a0 46c8c2460e26f2d4",
+            "INFERNUS2 d24311a7 102c8ffe61861974",
+            "INTRUDER d5d3f586 8a8e1522163fb986 7b5f912e1535d135",
+            "ITALIRSX f7f422e1 3ba1312525e38f20",
+            "JUBILEE fd21fd94 de04467493b82de9",
+            "JUGULAR bae1cad4 58ab2df27daa65a6",
+            "LASSO 8a64a9cd 06b9bc25a2217ca8",
+            "LOWLINE faf6e861 564b81b0f88b57b4",
+            "MANANA 032ccaa6 76659f611264734d",
+            "MERITLX 79f4fc51 489169553438a762",
+            "MINIVAN bbc0a5e3 abc94fd690838a01",
+            "MONTAGNE cd4e9ba3 1d705016eb42a431",
+            "MONTAGNEPU c8c38121 1df95675127bfb49",
+            "MONTAGNEXL 71d586a5 e554c71fe964290c",
+            "NEON 2c7f3f8b 76367b5e91a14233",
+            "PARAGON b79c5bf8 2c41509d25fc912a",
+            "PENUMBRA 424ea470 3395dd94a21faaf5",
+            "PENUMBRAFF a24f500c 3c2396c00d96f488",
+            "PHOENIX 207dfdf8 30427cff3c027204",
+            "PICADOR aff1e1c9 ce87b656ec1a8e2a",
+            "PRIMO 523937bc 088b92763a41996b",
+            "RAIDEN 3ab395c7 a106d8be018c1cf9",
+            "RANCHER 694da68b 30f72409715ffb3b",
+            "REBEL 1a417393 8a6c5516531b58b2",
+            "REBLAGTS 44b605fc d71f5ce9caf2a356",
+            "RECLAIMER 6ae8222f 0487435d7ef3b1ca",
+            "RIATACLASSIC 26ffa164 e8d33cfba8bdb876",
+            "RUINER 9e01fa83 0eb49f115b580251",
+            "SANDKING_4DR b98127bd 6159af75c2fc2930",
+            "SCHAFTER3 8b361fb3 0824ab4d92ff9274",
+            "SCHUTZEN 6d700f6e eeff81da138016e5",
+            "SHIFTER 7ee2690c 0bb12aeb932461af",
+            "SLAMVAN 97848a22 d06a809666ff97a2",
+            "STALLION bd564417 1ccd5d82fdf7cddb",
+            "STANIERG2 10dc0733 247663dc635e8bea",
+            "SUGOI b156695b 8be682b685fc5acf",
+            "TAILGATER2 4b30d3ff d699c36fb66c78ad",
+            "TEMPESTA 31840f1b 19db9409613eeba5",
+            "THRAX 24f57f32 957be72f56d7a395",
+            "TRANSGRESSOR d142ffac a5e736c02e32ff95",
+            "TULIP abe711fb 7d256991f9547dfb",
+            "TULIP2 4beaf1a3 94e3bbdb08f642be",
+            "VAMOS 5ecea8fa 8db92192d6e46296",
+            "VECTRE 238907a1 b115c49fc3e23134",
+            "VSTR 48f01096 c9e3d6726f5b7912",
+            "WILLARD a96cfe05 d14c5a9731be0a91",
+            "WINDSOR2 12f31354 7e5c9c62dedde546",
+            "WOODLAND 0bda5a33 b435e73887229363",
+            "WYMANKITCAR d9e9122d dd05256f5c601fdf",
+            "XLS 15b7a229 4391d3a02a39e95e",
+            "YOSEMITE1500 ddbb59c9 e31fee214562505c",
+            "YOUGA2 3448a407 f9c5d2b0929957d0",
+            "ZION2 39483f86 fc189e9f8bcde0ee",
+        };
+
         static List<LiveryCar> cars;
         public static List<LiveryCar> Cars
         {
@@ -166,6 +276,15 @@ namespace ManualVI
                     }
                     list.Add(c);
                 }
+                foreach (var line in LookTable)
+                {
+                    var w = line.Split(' ');
+                    var c = list.Find(x => x.Name == w[0]);
+                    if (c == null) continue;
+                    c.Look = Convert.ToUInt32(w[1], 16);
+                    c.Picture = Convert.ToUInt64(w[2], 16);
+                    c.Mask = w.Length > 3 ? Convert.ToUInt64(w[3], 16) : UsualMask;
+                }
                 return cars = list;
             }
         }
@@ -175,6 +294,8 @@ namespace ManualVI
         public static string PngOf(LiveryCar car) { return Path.Combine(Dir, car.Name + ".png"); }
         // The car drawn wearing the livery, for the liveries page (made when the livery is saved with the 3D view on).
         public static string CarPictureOf(LiveryCar car) { return Path.Combine(CacheDir, car.Name + ".car.png"); }
+        // Kept beside a sheet that has clear places.
+        static string ClearMarkOf(LiveryCar car) { return Path.Combine(CacheDir, car.Name + ".clear"); }
         // Where a car's design is kept (its items, still apart), so it can be opened and changed again.
         public static string DesignDir(LiveryCar car) { return Path.Combine(Dir, "design", car.Name); }
         public static bool Has(LiveryCar car) { return File.Exists(PngOf(car)) && File.Exists(Path.Combine(CacheDir, car.Name + ".rgba")); }
@@ -305,8 +426,9 @@ namespace ManualVI
             return bmp;
         }
 
-        // Keeps `full` (2048 x 2048) as the car's livery. Returns null, or what went wrong.
-        public static string Save(LiveryCar car, Bitmap full)
+        // Keeps `full` (2048 x 2048) as the car's livery. Returns null, or what went wrong. clear: the sheet's
+        // clear places stay clear (the car's own paint shows there); else they are filled.
+        public static string Save(LiveryCar car, Bitmap full, bool clear = false)
         {
             try
             {
@@ -318,7 +440,7 @@ namespace ManualVI
                     {
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.PixelOffsetMode = PixelOffsetMode.Half;
-                        g.Clear(Color.Black);
+                        g.Clear(clear ? Color.Transparent : Color.Black);
                         g.DrawImage(full, new Rectangle(0, 0, S, S), 0, 0, full.Width, full.Height, GraphicsUnit.Pixel);
                     }
                     string png = PngOf(car), tmpPng = png + ".tmp";
@@ -329,12 +451,22 @@ namespace ManualVI
                     Marshal.Copy(data.Scan0, rgba, 0, rgba.Length);
                     b.UnlockBits(data);
                 }
-                // Blue, green, red in memory: red first for the mod, and no clear pixels (they would show dark).
-                for (int i = 0; i < rgba.Length; i += 4) { byte t = rgba[i]; rgba[i] = rgba[i + 2]; rgba[i + 2] = t; rgba[i + 3] = 255; }
+                // Blue, green, red in memory: red first for the mod. A sheet with clear pixels is worn over the
+                // car's paint (the mod makes its mask from them); a filled one has none.
+                bool any = false;
+                for (int i = 0; i < rgba.Length; i += 4)
+                {
+                    byte t = rgba[i]; rgba[i] = rgba[i + 2]; rgba[i + 2] = t;
+                    if (!clear) rgba[i + 3] = 255;
+                    else if (rgba[i + 3] < 255) any = true;
+                }
                 string file = Path.Combine(CacheDir, car.Name + ".rgba"), tmp = file + ".tmp";
                 File.WriteAllBytes(tmp, rgba);
                 if (File.Exists(file)) File.Delete(file);
                 File.Move(tmp, file);
+                string mark = ClearMarkOf(car);
+                if (any) File.WriteAllBytes(mark, new byte[0]);
+                else if (File.Exists(mark)) File.Delete(mark);
                 WriteList();
                 return null;
             }
@@ -353,7 +485,7 @@ namespace ManualVI
                     foreach (var f in Directory.GetFiles(CacheDir, car.Name + ".*"))
                     {
                         string ext = Path.GetExtension(f);
-                        if (Path.GetFileNameWithoutExtension(f) == car.Name && ext == ".rgba") File.Delete(f);
+                        if (Path.GetFileNameWithoutExtension(f) == car.Name && (ext == ".rgba" || ext == ".clear")) File.Delete(f);
                     }
                 WriteList();
             }
@@ -370,7 +502,32 @@ namespace ManualVI
                 for (int i = 0; i < car.Offset.Length; i++)
                     sb.AppendFormat("{0} {1:x8} {2:x} {3:x} {4:x} {5}\n", car.Name, car.Mod, car.Offset[i], car.Packed[i], car.Size[i], car.Place[i]);
             }
+            WriteMasks();
             string file = Path.Combine(CacheDir, "list.txt"), tmp = file + ".tmp";
+            File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+            if (File.Exists(file)) File.Delete(file);
+            File.Move(tmp, file);
+        }
+
+        // The masks' list (written before the pictures' list, which the mod looks at first). A sheet with clear
+        // places needs a mask: a texture as large as the picture, whose place in the game's files is lent by the
+        // picture of another car's "Mystery Paint Job" - a car without a livery of the user's, taken from the
+        // end of the list. (That one item of that other car then shows the mask instead of its own picture.)
+        static void WriteMasks()
+        {
+            var sb = new StringBuilder();
+            var free = Cars.Where(c => c.Picture != 0 && !File.Exists(Path.Combine(CacheDir, c.Name + ".rgba"))).Reverse().ToList();
+            foreach (var car in Cars)
+            {
+                if (car.Look == 0 || free.Count == 0) continue;
+                if (!File.Exists(Path.Combine(CacheDir, car.Name + ".rgba")) || !File.Exists(ClearMarkOf(car))) continue;
+                var lent = free[0];
+                free.RemoveAt(0);
+                sb.AppendFormat("{0} look {1:x8} {2:x16} {3:x16}\n", car.Name, car.Look, car.Mask, lent.Picture);
+                for (int i = 0; i < lent.Offset.Length; i++)
+                    sb.AppendFormat("{0} piece {1:x} {2:x} {3:x} {4}\n", car.Name, lent.Offset[i], lent.Packed[i], lent.Size[i], lent.Place[i]);
+            }
+            string file = Path.Combine(CacheDir, "masks.txt"), tmp = file + ".tmp";
             File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
             if (File.Exists(file)) File.Delete(file);
             File.Move(tmp, file);

@@ -15,6 +15,8 @@
 
 #[cfg(feature = "shop-diag")]
 mod crashlog;
+#[cfg(feature = "shop-diag")]
+mod watch;
 mod manual_gearbox;
 mod menu;
 

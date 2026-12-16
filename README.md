@@ -25,11 +25,16 @@
 الكراج: Cosmetics ← Decals ← Front Window Custom أو Rear Window Custom، وتبان بعد ما تشغّل اللعبة من جديد.
 
 في صفحة **تلبيساتي** تسوي تلبيسة (livery) كاملة لسيارتك على مجسمها 3D: اضغط "تلبيسة جديدة" واختر السيارة
-(101 سيارة)، لفّها بالماوس، واختر لون الخلفية، وبعدها أضف صورك ونصوصك وأشكال جاهزة (خطوط سباق، سهم، نجمة...)
+(101 سيارة)، لفّها بالماوس، وبعدها أضف صورك ونصوصك وأشكال جاهزة (خطوط سباق، سهم، نجمة...)
 عليها مثل الملصقات: اسحب العنصر للتحريك، وعجلة الماوس للتكبير، وتقدر تدوّره وتعكسه وتنسخه للجهة الثانية من
 السيارة. فيه رجوع وتقديم (Ctrl+Z و Ctrl+Y)، والتصميم ينحفظ بعناصره: تفتح التلبيسة بعدين وتعدّل أي ملصق أو نص فيها.
-اللي يبي يرسم التلبيسة كصورة كاملة يلقى اللوحة المفرودة والدليل وشبكة التجربة تحت "خيارات متقدمة". في اللعبة تلقاها
-في الكراج: Cosmetics ← Willie's Creations ← My Livery، وأي تغيير يبان بعد ما تشغّل اللعبة من جديد.
+مع خيار "اللون من صبغ اللعبة" (شغال في التصاميم الجديدة) التلبيسة تصير ملصقات وخطوط بس: الأماكن اللي ما رسمت فيها
+يبان فيها صبغ سيارتك من اللعبة، وتغيّر اللون من الكراج والتصميم باقي فوقه. طفّه إذا تبي لون خلفية يغطي السيارة كلها.
+اللي يبي يرسم التلبيسة في برنامج رسم يلقى تحت "خيارات متقدمة" زر "صدّر مع المخطط": يحفظ التصميم 2048×2048 وفوقه
+مخطط السيارة (حدود قطع البدي بخطوط وردية وأسماء الجهات). ارسم عليه في برنامج يحفظ الشفافية وخله 2048×2048،
+ورجّعه من "صورة كاملة": المخطط ينشال لحاله واللي يدخل اللعبة رسمك بس. وتحتها بعد اللوحة المفرودة والدليل وشبكة
+التجربة. في اللعبة تلقاها في الكراج: Cosmetics ← Willie's Creations ← My Livery، وأي تغيير يبان بعد ما تشغّل
+اللعبة من جديد.
 
 إذا ويندوز طلع لك "Windows protected your PC" اضغط **More info** وبعدها **Run anyway** (البرنامج مو موقّع).
 
@@ -120,8 +125,10 @@
 - **ملصقات الزجاج حقتك** (من البرنامج): خانتين جدد في الكراج تحت Decals، الزجاج الأمامي والخلفي، فيها صورك ونصوصك
   اللي حطيتها في صفحة "ملصقاتي". تركّبها مثل أي ملصق في الكراج.
 - **تلبيستك الخاصة** (من البرنامج): خيار "Mystery Paint Job" في الكراج تحت Willie's Creations يصير "My Livery"
-  للسيارة اللي سويت لها تلبيسة في صفحة "تلبيساتي"، وينرسم بصورتك على السيارة كلها. تشتريه وتركّبه مثل أي تلبيسة
-  ويبقى على السيارة. السيارات اللي ما سويت لها تلبيسة تبقى مثل ما هي.
+  للسيارة اللي سويت لها تلبيسة في صفحة "تلبيساتي"، وينرسم بتصميمك على السيارة: فوق صبغ اللعبة إذا خيار "اللون
+  من صبغ اللعبة" شغال، أو على السيارة كلها إذا طافي. تشتريه وتركّبه مثل أي تلبيسة ويبقى على السيارة. السيارات اللي
+  ما سويت لها تلبيسة تبقى مثل ما هي، إلا إن كل تلبيسة على صبغ اللعبة تستعير صورة "Mystery Paint Job" حقت سيارة
+  وحدة ما لها تلبيسة عندك (من آخر القائمة)، فخيار ذيك السيارة ممكن يطلع غلط.
 - **الكراج بالعربي** (من المنيو، صفحة إعدادات المنيو): خانات ManualVI في الكراج (ارتفاع السيارة، مكان الكفرات،
   ملصقاتي) وأسماء ملصقاتك بالعربي. يحتاج مود التعريب، ويمشي من فتحة الكراج الجاية.
 
@@ -166,12 +173,18 @@ your own fonts), or drag a picture from your files onto a slot. In the game they
 Decals > Front Window Custom or Rear Window Custom, and show after you start the game again.
 
 On its **Liveries** page you make a whole livery for your car on its 3D body: press "New livery" and pick the car
-(101 cars), turn it with the mouse, pick a background colour, then add your pictures, texts and ready shapes (racing
+(101 cars), turn it with the mouse, then add your pictures, texts and ready shapes (racing
 stripes, an arrow, a star...) to it like stickers: drag an item to move it, the wheel to size it, and you can turn it,
 mirror it and copy it to the car's other side. There is undo and redo (Ctrl+Z, Ctrl+Y), and the design is kept with
-its items: open the livery later and change any sticker or text in it. Those who draw a livery as one whole picture
-find the flat sheet, the guide and the test grid under "Advanced". In the game it is in the garage: Cosmetics >
-Willie's Creations > My Livery, and a change shows after you start the game again.
+its items: open the livery later and change any sticker or text in it. With "Paint from the game" ticked (it is, in
+new designs) the livery is stickers and lines only: where you drew nothing, your car's paint from the game shows, and
+you change the colour in the garage with the design staying on top. Untick it for a background colour over the whole
+car. Those who draw a livery in a paint program find "Export with plan" under "Advanced": it writes the design at
+2048×2048 with the car's plan on it (the edges of the body's pieces as pink lines, and the sides' names). Draw on it
+in a program that keeps clear pixels, keep it 2048×2048, and bring it back with "Whole picture": the plan comes off
+by itself and only your drawing goes into the game. The flat sheet, the guide and the test grid are there too. In the
+game it is in the garage: Cosmetics > Willie's Creations > My Livery, and a change shows after you start the game
+again.
 
 If Windows shows "Windows protected your PC", press **More info**, then **Run anyway** (the app is not signed).
 
@@ -266,9 +279,11 @@ Works with XInput pads and with DualSense / DualShock 4 pads that larp reads its
 - **Your own window stickers** (from the app): two new garage rows under Decals, windscreen and rear window, with
   the pictures and texts you put on the app's "My stickers" page. Fitted like any garage sticker.
 - **Your own livery** (from the app): the "Mystery Paint Job" item of the garage's Willie's Creations row becomes
-  "My Livery" for a car you made a livery for on the app's "Liveries" page, and is drawn with your picture over the
-  whole car. Bought and fitted like any livery, and it stays on the car. Cars without a livery of yours are as they
-  were.
+  "My Livery" for a car you made a livery for on the app's "Liveries" page, and is drawn with your design on the car:
+  over the game's paint when "Paint from the game" is ticked, over the whole car when it is not. Bought and fitted
+  like any livery, and it stays on the car. Cars without a livery of yours are as they were, except that each livery
+  over the game's paint borrows the "Mystery Paint Job" picture of one car you have no livery for (from the end of
+  the list), so that car's item may look wrong.
 - **Garage in Arabic** (in the menu, on the menu settings page): ManualVI's garage rows (ride height, wheel
   position, stickers) and your stickers' names in Arabic. Needs an Arabic translation mod; from the next time a
   garage opens.

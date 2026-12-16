@@ -465,6 +465,21 @@ pub(crate) fn main_turn() {
     if let Some(rest) = text.trim().strip_prefix("hide ") { return hide(rest); }
     if text.trim() == "show" { return show(); }
     if text.trim() == "dump" { return dump_mods(); }
+    // The liveries' masks: "mask 0|1" (the looks pointed at their masks or not, and where they stand), "watch <address>"
+    // (who reads those eight bytes; 0 ends it), "watched" (what fired), "poke <address> <value>" (eight bytes written).
+    if let Some(v) = text.trim().strip_prefix("mask ") { return super::livery::test_patch(v.trim() != "0"); }
+    if let Some(v) = text.trim().strip_prefix("watch ") { return crate::watch::set(usize::from_str_radix(v.trim(), 16).unwrap_or(0)); }
+    if text.trim() == "watched" { return crate::watch::report(); }
+    if let Some(rest) = text.trim().strip_prefix("poke ") {
+        let v: Vec<u64> = rest.split_whitespace().filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
+        if v.len() == 2 && super::pointer_ok(v[0]) {
+            let was = super::peek::<u64>(v[0]);
+            // SAFETY: a test's own write into data it found, eight bytes.
+            unsafe { (v[0] as *mut u64).write_unaligned(v[1]) };
+            tracing::info!(at = format_args!("{:#x}", v[0]), was = format_args!("{:x}", was.unwrap_or(0)), now = format_args!("{:x}", v[1]), "shop diag: poked");
+        }
+        return;
+    }
     if let Some(rest) = text.trim().strip_prefix("free") {
         super::susp::test::FREE.store(rest.trim().parse().unwrap_or(1), std::sync::atomic::Ordering::Relaxed);
         return;
