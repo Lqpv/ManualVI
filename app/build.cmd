@@ -12,4 +12,4 @@ set NET=%NET:~0,-1%
   /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.VisualBasic.dll ^
   /r:"%NET%\WPF\PresentationCore.dll" /r:"%NET%\WPF\PresentationFramework.dll" /r:"%NET%\WPF\WindowsBase.dll" /r:"%NET%\WPF\WindowsFormsIntegration.dll" /r:System.Xaml.dll ^
-  "%~dp0ManualVI.cs" "%~dp0StickerEditor.cs" "%~dp0Liveries.cs" "%~dp0LiveryEditor.cs" "%~dp0CarModel.cs" "%~dp0Car3D.cs" "%~dp0Ui.cs" "%~dp0Theme.cs" "%~dp0..\package\manual6\Gauges.cs" "%~dp0..\package\manual6\Stickers.cs"
+  "%~dp0ManualVI.cs" "%~dp0StickerEditor.cs" "%~dp0Liveries.cs" "%~dp0LiveryEditor.cs" "%~dp0CarModel.cs" "%~dp0Car3D.cs" "%~dp0Ui.cs" "%~dp0Theme.cs" "%~dp0Runners.cs" "%~dp0..\package\manual6\Gauges.cs" "%~dp0..\package\manual6\Stickers.cs"

@@ -9,6 +9,9 @@
 //! - keeps the gear display's line in `Larp\logs\manual6-hud.txt` and starts `mods\manual6\Gear-Overlay.ps1`
 //!   (a see-through, click-through window drawn over the game).
 //! Logs go to `Larp\logs\manual6.log`.
+//! Every runner of larp's family (its forks, whatever their names) loads it the same way, from its own mods
+//! folder; nothing here goes by the runner's name. A runner that reads the pads through SDL3 instead of
+//! XInput is filtered there: see [`sdl`].
 //! License: see LICENSE (Copyright (c) 2026 Lqpv).
 
 #![allow(clippy::missing_safety_doc)]
@@ -19,6 +22,7 @@ mod crashlog;
 mod watch;
 mod manual_gearbox;
 mod menu;
+mod sdl;
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -64,8 +68,10 @@ fn start() {
     #[cfg(feature = "shop-diag")]
     crashlog::start();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), root = %root().display(), "manual6.dll loaded");
-    // SAFETY: larp.exe's own import table, patched once.
+    // SAFETY: the runner's own import table, patched once (before its input starts).
     unsafe { hook_xinput() };
+    // SAFETY: as above, for the pads it reads through SDL.
+    unsafe { sdl::hook() };
     // SAFETY: a notification callback of the right shape, kept for the life of the process.
     unsafe { watch_modules() };
     let _ = std::thread::Builder::new().name("manual6-start".into()).spawn(|| {
@@ -278,6 +284,11 @@ unsafe fn read_state(slot: u32, state: *mut XINPUT_STATE) -> u32 {
     // SAFETY: larp's own arguments.
     #[allow(unused_mut)]
     let mut result = unsafe { original(slot, state) };
+    // A runner that reads its pads through SDL asks XInput only on the side (is a pad there, its battery):
+    // the pad is filtered where it is read ([`sdl`]), not a second time here.
+    if sdl::active() {
+        return result;
+    }
     // Test builds: buttons pressed from a file, on the first pad (there or not).
     #[cfg(feature = "shop-diag")]
     if slot == 0 && !state.is_null() {
@@ -413,7 +424,7 @@ unsafe fn hook_xinput() {
         REAL.store(original, Relaxed);
         tracing::info!("manual6: pad input hooked (XInputGetState)");
     } else {
-        tracing::warn!("manual6: XInputGetState not imported by larp.exe");
+        tracing::info!("manual6: XInputGetState not imported by the runner");
     }
     // SAFETY: as above, for the PlayStation pads larp reads itself (HID).
     unsafe { sony::hook() };
@@ -421,7 +432,7 @@ unsafe fn hook_xinput() {
     // SAFETY: our function has GetAsyncKeyState's signature.
     let keys = unsafe { hook_import("user32", b"GetAsyncKeyState", key_state as *const () as usize, &KEY_STATE) };
     if keys == 0 {
-        tracing::warn!("manual6: GetAsyncKeyState not imported by larp.exe (the menu's keys reach the game)");
+        tracing::warn!("manual6: GetAsyncKeyState not imported by the runner (the menu's keys reach the game)");
     }
 }
 
@@ -551,7 +562,11 @@ static MENU_SEEN: AtomicU32Bits = AtomicU32Bits::new(0);
 type AtomicU32Bits = std::sync::atomic::AtomicU32;
 
 fn note_source(source: i32, bits: u32) {
-    let name = || if source >= 100 { format!("PlayStation pad {}", source - 100) } else { format!("XInput slot {source}") };
+    let name = || match source {
+        s if s >= sdl::SOURCE => format!("SDL pad {}", s - sdl::SOURCE),
+        s if s >= 100 => format!("PlayStation pad {}", s - 100),
+        s => format!("XInput slot {s}"),
+    };
     if bits != 0
         && let Ok(mut seen) = SOURCES.lock()
         && !seen.contains(&source)
@@ -795,6 +810,17 @@ mod sony {
         (1, 0x80, 0x2000),
     ];
 
+    /// The last report's filtering: when, the buttons held, the buttons the game got, and the most LT and RT
+    /// it may get (1 when they were left as held).
+    static LAST: Mutex<Option<(Instant, u32, u32, f32, f32)>> = Mutex::new(None);
+
+    /// The filtering of a PlayStation pad's report in the last quarter second (the buttons held, those the
+    /// game got, the most LT and RT): the pad's copy in SDL gets the same ([`sdl`]).
+    pub(super) fn last(now: Instant) -> Option<(u32, u32, f32, f32)> {
+        let (at, seen, out, lt, rt) = (*LAST.lock().ok()?)?;
+        (now.saturating_duration_since(at).as_millis() < 250).then_some((seen, out, lt, rt))
+    }
+
     fn edit(pad: usize, report: &mut [u8]) {
         let kind = KINDS[pad].load(Relaxed);
         let dualsense = kind & 1 != 0;
@@ -852,6 +878,9 @@ mod sony {
         let (lt, rt) = (f32::from(report[triggers]) / 255.0, f32::from(report[triggers + 1]) / 255.0);
         let lx = (f32::from(report[stick]) - 128.0) / 127.0;
         let Some((out, lt_out, rt_out)) = filter(100 + pad as i32, bits, lt, rt, lx) else { return };
+        if let Ok(mut last) = LAST.lock() {
+            *last = Some((Instant::now(), bits, out, if lt_out < lt { lt_out } else { 1.0 }, if rt_out < rt { rt_out } else { 1.0 }));
+        }
         if rt_out < rt {
             report[triggers + 1] = (rt_out * 255.0).round() as u8;
         }

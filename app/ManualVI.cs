@@ -1,6 +1,6 @@
 ﻿// ManualVI.exe: the mod's features and controls, and the mod itself from the GitHub releases
 // (https://github.com/Lqpv/ManualVI/releases): downloads the latest release zip, checks it against the SHA-256
-// GitHub gives for it, and installs it into the mods folder of larp or VODKA with the release's own scripts\install.ps1. Updates itself
+// GitHub gives for it, and installs it into the mods folder of the game's runner (larp or any of its forks) with the release's own scripts\install.ps1. Updates itself
 // the same way (the release's ManualVI.exe).
 //
 // One borderless window, painted by hand (Home, Features, Controls). Built with the C# compiler that comes with
@@ -26,7 +26,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ManualVI")]
 [assembly: AssemblyProduct("ManualVI")]
-[assembly: AssemblyDescription("ManualVI: manual gearbox mod for larp and VODKA, installer and updater")]
+[assembly: AssemblyDescription("ManualVI: manual gearbox mod for larp and its forks, installer and updater")]
 [assembly: AssemblyVersion(ManualVI.App.AppVersion + ".0")]
 [assembly: AssemblyFileVersion(ManualVI.App.AppVersion + ".0")]
 
@@ -95,7 +95,7 @@ namespace ManualVI
                 { "GNote", "ينحفظ على طول، وإذا اللعبة شغالة يتغير العداد فيها خلال ثانية." },
                 { "S_dual", "عدادين" }, { "S_round", "دائري" }, { "S_digital", "رقمي" }, { "S_sport", "رياضي" }, { "S_minimal", "بسيط" },
                 { "Lang", "English" },
-                { "Tagline", "قير عادي بست سرعات مع كلتش لـ larp و VODKA، نسخة إكس بوكس 1.0.2.1" },
+                { "Tagline", "قير عادي بست سرعات مع كلتش لكل لانشرات اللعبة، نسخة إكس بوكس 1.0.2.1" },
                 { "Quick", "وصول سريع" },
                 { "FolderCap", "المجلد" }, { "FolderTitle", "تغيير المجلد" },
                 { "LogCap", "آخر تشغيل" }, { "LogTitle", "السجل" },
@@ -118,14 +118,14 @@ namespace ManualVI
                 { "Installing", "جاري التثبيت..." },
                 { "BadHash", "الملف اللي نزل ما يطابق اللي في GitHub. ما تم شي." },
                 { "BadZip", "الملف اللي نزل ما فيه المود. ما تم شي." },
-                { "NoFolder", "اختر مجلد Larp (اللي فيه bin\\larp.exe) أو مجلد VODKA (اللي فيه vodka.exe)." },
+                { "NoFolder", "اختر مجلد اللانشر اللي تشغّل منه اللعبة (أي لانشر: المجلد اللي فيه برنامجه أو فيه bin ومجلد mods)." },
                 { "GameRunning", "اللعبة شغالة. سكّرها كامل وبعدين جرّب." },
                 { "Installed", "تم تثبيت المود {0}. شغّل اللعبة واستمتع." },
                 { "Removed", "تم حذف المود." },
                 { "Failed", "ما تم: {0}" },
                 { "NoLog", "ما فيه سجل للحين، يطلع بعد ما تشغّل اللعبة مع المود." },
                 { "Stickers", "ملصقاتي" },
-                { "NotFound", "ما لقيت مجلد Larp ولا VODKA. اختره من «تغيير المجلد»." },
+                { "NotFound", "ما لقيت مجلد اللانشر. اختره من «تغيير المجلد»." },
                 { "FolderSet", "تم اختيار المجلد." },
                 { "AppUpdated", "تم تحديث البرنامج إلى {0}." },
                 { "NoRelease", "ما لقيت إصدار فيه المود في GitHub." },
@@ -148,7 +148,7 @@ namespace ManualVI
                 { "GNote", "Saved at once; with the game running, its gauge changes within a second." },
                 { "S_dual", "Dual" }, { "S_round", "Round" }, { "S_digital", "Digital" }, { "S_sport", "Sport" }, { "S_minimal", "Minimal" },
                 { "Lang", "عربي" },
-                { "Tagline", "A manual 6-speed gearbox with a clutch for larp and VODKA (GTA VI Xbox 1.0.2.1)" },
+                { "Tagline", "A manual 6-speed gearbox with a clutch for every runner of the game (GTA VI Xbox 1.0.2.1)" },
                 { "Quick", "Quick access" },
                 { "FolderCap", "Folder" }, { "FolderTitle", "Change" },
                 { "LogCap", "Last run" }, { "LogTitle", "Log" },
@@ -171,14 +171,14 @@ namespace ManualVI
                 { "Installing", "Installing..." },
                 { "BadHash", "The download does not match the one on GitHub. Nothing was changed." },
                 { "BadZip", "The download does not contain the mod. Nothing was changed." },
-                { "NoFolder", "Pick the Larp folder (the one with bin\\larp.exe) or the VODKA folder (the one with vodka.exe)." },
+                { "NoFolder", "Pick the folder of the runner you start the game with (any runner: the folder with its program, or with bin and a mods folder)." },
                 { "GameRunning", "The game is running. Close it completely, then try again." },
                 { "Installed", "Mod {0} installed. Start the game and enjoy." },
                 { "Removed", "Mod removed." },
                 { "Failed", "Failed: {0}" },
                 { "NoLog", "No log yet; it appears once the game has run with the mod." },
                 { "Stickers", "My stickers" },
-                { "NotFound", "No Larp or VODKA folder found. Pick it with \"Change\"." },
+                { "NotFound", "No runner folder found. Pick it with \"Change\"." },
                 { "FolderSet", "Folder set." },
                 { "AppUpdated", "App updated to {0}." },
                 { "NoRelease", "No release with the mod found on GitHub." },
@@ -201,7 +201,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.19.0";
+        public const string AppVersion = "1.20.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -541,7 +541,7 @@ namespace ManualVI
         {
             using (var b = new SolidBrush(A(214, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B))) g.FillRectangle(b, 0, 572, W, 28);
             using (var pen = new Pen(Theme.Line, 1f)) g.DrawLine(pen, 0, 572, W, 572);
-            Txt(g, (larpDir == "" ? "Larp" : RunnerName(larpDir)) + ": " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
+            Txt(g, (larpDir == "" ? "mods" : RunnerName(larpDir)) + ": " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
             var gr = M(700, 572, 240, 28);
             Txt(g, "ManualVI v" + AppVersion + "  ·  GitHub", F(12, false), Hov("github") ? Color.White : A(150, 255, 255, 255), gr, 2, false, true);
             AddHot("github", gr, () => { Process.Start("https://github.com/" + Repo + "/releases"); });
@@ -1320,20 +1320,11 @@ namespace ManualVI
             catch { }
         }
 
-        // The mods folders of the runners in a folder: larp's is <folder>\mods (larp.exe is in <folder>\bin);
-        // VODKA's, a fork of larp, is the one beside vodka.exe (in <folder>\bin, or in <folder> itself).
+        // The mods folders of the runners in a folder, whatever the runner is called (Runners.cs). A folder kept
+        // in the settings or picked by hand counts with any program, as long as it has a mods folder.
         static List<string> ModsDirs(string dir)
         {
-            var list = new List<string>();
-            if (string.IsNullOrEmpty(dir)) return list;
-            try
-            {
-                if (File.Exists(Path.Combine(dir, "bin", "larp.exe"))) list.Add(Path.Combine(dir, "mods"));
-                if (File.Exists(Path.Combine(dir, "bin", "vodka.exe"))) list.Add(Path.Combine(dir, "bin", "mods"));
-                if (File.Exists(Path.Combine(dir, "vodka.exe")) && !list.Contains(Path.Combine(dir, "mods"))) list.Add(Path.Combine(dir, "mods"));
-            }
-            catch { }
-            return list;
+            return Runners.ModsDirs(dir, "manual6.dll", true);
         }
 
         static bool IsLarpDir(string dir)
@@ -1343,46 +1334,15 @@ namespace ManualVI
 
         static string RunnerName(string dir)
         {
-            bool larp = File.Exists(Path.Combine(dir, "bin", "larp.exe"));
-            bool vodka = File.Exists(Path.Combine(dir, "bin", "vodka.exe")) || File.Exists(Path.Combine(dir, "vodka.exe"));
-            return larp && vodka ? "Larp + VODKA" : vodka ? "VODKA" : "Larp";
+            string names = Runners.Names(dir);
+            return names == "" ? "mods" : names;
         }
 
         static string FindLarpDir()
         {
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var starts = new List<string> { Path.GetDirectoryName(Application.ExecutablePath), Path.Combine(home, "Downloads"), Path.Combine(home, "Desktop"),
-                Path.Combine(home, "Documents"), @"C:\Games", @"D:\Games" };
-            foreach (var s in starts.Distinct())
-            {
-                if (!Directory.Exists(s)) continue;
-                if (IsLarpDir(s)) return s;
-                string found = Search(s, 4);
-                if (found != null) return found;
-            }
-            return "";
-        }
-
-        static string Search(string dir, int depth)
-        {
-            if (depth < 0) return null;
-            string[] subs;
-            try { subs = Directory.GetDirectories(dir); } catch { return null; }
-            foreach (var d in subs)
-            {
-                bool bin = Path.GetFileName(d).Equals("bin", StringComparison.OrdinalIgnoreCase);
-                if (bin && (File.Exists(Path.Combine(d, "larp.exe")) || File.Exists(Path.Combine(d, "vodka.exe"))))
-                {
-                    if (dir.IndexOf(@"\target\", StringComparison.OrdinalIgnoreCase) < 0) return dir;
-                }
-                if (!bin && File.Exists(Path.Combine(d, "vodka.exe")) && d.IndexOf(@"\target\", StringComparison.OrdinalIgnoreCase) < 0) return d;
-            }
-            foreach (var d in subs)
-            {
-                string f = Search(d, depth - 1);
-                if (f != null) return f;
-            }
-            return null;
+            return Runners.Find(new[] { Path.GetDirectoryName(Application.ExecutablePath), Path.Combine(home, "Downloads"), Path.Combine(home, "Desktop"),
+                Path.Combine(home, "Documents"), @"C:\Games", @"D:\Games" });
         }
 
         // null: no Larp folder; "": not installed; "?": installed, version unknown.
@@ -1418,17 +1378,7 @@ namespace ManualVI
 
         bool GameRunning()
         {
-            string under = larpDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            foreach (var name in new[] { "larp", "vodka" })
-                foreach (var p in Process.GetProcessesByName(name))
-                {
-                    try
-                    {
-                        if (p.MainModule.FileName.StartsWith(under, StringComparison.OrdinalIgnoreCase)) return true;
-                    }
-                    catch { }
-                }
-            return false;
+            return Runners.Running(larpDir);
         }
 
         void Browse()

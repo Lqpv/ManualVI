@@ -102,11 +102,21 @@ fn parse(text: &str) -> (Vec<i32>, Vec<i32>) {
     (gas, brake)
 }
 
-/// The runner's bindings file: where its settings say, else beside the runner or one folder up.
+/// The runner's bindings file: where its settings say (a variable whose name ends in `_MNK_BINDINGS` or
+/// `_CONTROLS_INI`, whatever the runner's prefix), else beside the runner, in its folder or one above, or in
+/// the folder of the user's local application data named as the runner's program.
 fn file() -> Option<PathBuf> {
-    let named = ["LARP_MNK_BINDINGS", "LARP_CONTROLS_INI"].into_iter().filter_map(|n| std::env::var_os(n)).map(PathBuf::from);
+    let named = std::env::vars_os()
+        .filter(|(name, value)| {
+            let name = name.to_string_lossy().to_ascii_uppercase();
+            !value.is_empty() && (name.ends_with("_MNK_BINDINGS") || name.ends_with("_CONTROLS_INI"))
+        })
+        .map(|(_, value)| PathBuf::from(value));
     let root = crate::root();
-    let near = [Some(root.join("bindings.ini")), root.parent().map(|p| p.join("bindings.ini"))].into_iter().flatten();
+    let exe = std::env::current_exe().ok();
+    let beside = exe.as_ref().and_then(|e| e.parent().map(|p| p.join("bindings.ini")));
+    let local = exe.as_ref().and_then(|e| e.file_stem()).and_then(|stem| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join(stem).join("bindings.ini")));
+    let near = [Some(root.join("bindings.ini")), root.parent().map(|p| p.join("bindings.ini")), beside, local].into_iter().flatten();
     named.chain(near).find(|p| p.is_file())
 }
 

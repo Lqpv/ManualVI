@@ -1,11 +1,15 @@
 ﻿<#
 .SYNOPSIS
-    Installs (or removes) the Manual 6 mod (manual6.dll) into the mods folder of larp or of VODKA.
+    Installs (or removes) the Manual 6 mod (manual6.dll) into the mods folder of the game's runner.
 .DESCRIPTION
-    larp loads every .dll in Larp\mods; VODKA (a fork of larp) those in the mods folder beside vodka.exe.
-    A folder with both gets the mod in both. The mod needs the original larp.exe: one with Manual 6 built in
-    (an older way of installing it) would hook the game twice, so it is swapped back for the original
-    found in Larp\backups (and kept in backups\manual6-builtin-exe).
+    The runners of larp's family (larp and its forks, whatever their names) load every .dll of a "mods" folder
+    before the game starts. A runner is told by what its program holds (the switch that turns its mods off,
+    "<NAME>_NO_MODS"), not by its name; its mods folder is the one beside the program, or the one a folder
+    above when the program is in "bin". A folder with more than one runner gets the mod in each. A folder
+    given by hand counts with any program, as long as it has a mods folder.
+    The mod needs the runner's original program: one with Manual 6 built in (an older way of installing it)
+    would hook the game twice, so it is swapped back for the original found in the folder's backups (and kept
+    in backups\manual6-builtin-exe).
 .EXAMPLE
     .\scripts\install.ps1 -Interactive
 .EXAMPLE
@@ -24,37 +28,116 @@ $Root = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $Package = Join-Path $Root 'package'
 $Dll = Join-Path $Package 'manual6.dll'
 $Assets = Join-Path $Package 'manual6'
-# Text found only in a larp.exe with Manual 6 built in.
+# Text found only in a runner with Manual 6 built in.
 $BuiltInMarker = 'manual gearbox hooked'
 
 function Say([string]$Text, [string]$Color = 'Gray') { Write-Host $Text -ForegroundColor $Color }
 
-# The mods folders of the runners in a folder: larp's is <folder>\mods (larp.exe is in <folder>\bin);
-# VODKA's is the one beside vodka.exe (in <folder>\bin, or in <folder> itself).
-function Get-ModsDirs([string]$Dir) {
+# Text every runner of the family holds: the name of the switch that turns its mods off ends in it. The
+# runner's launcher may hold it too; the runner itself also reads the pads (one of $PadMarks).
+$RunnerMark = '_NO_MODS'
+$PadMarks = @('XInputGetState', 'SDL_GetGamepad')
+$RunnerKnown = @{}
+
+# Whether a file holds a text (read in pieces: a runner is tens of megabytes).
+function Test-Contains([string]$File, [string]$Text) {
+    $latin = [System.Text.Encoding]::GetEncoding(28591)
+    $stream = [System.IO.File]::Open($File, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $buf = New-Object byte[] (4MB)
+        $tail = ''
+        while ($true) {
+            $n = $stream.Read($buf, 0, $buf.Length)
+            if ($n -le 0) { return $false }
+            $piece = $tail + $latin.GetString($buf, 0, $n)
+            if ($piece.IndexOf($Text, [System.StringComparison]::Ordinal) -ge 0) { return $true }
+            $keep = [Math]::Min($Text.Length - 1, $piece.Length)
+            $tail = $piece.Substring($piece.Length - $keep)
+        }
+    } finally { $stream.Dispose() }
+}
+
+# What a program is: 2 a runner of the family, 1 a program of the family that reads no pads (a launcher), 0 neither.
+function Test-Runner([string]$File) {
+    try {
+        $info = Get-Item -LiteralPath $File -ErrorAction Stop
+        if ($info.Length -lt 1MB -or $info.Length -gt 400MB) { return 0 }
+        $key = "$($info.FullName)|$($info.Length)|$($info.LastWriteTimeUtc.Ticks)"
+        if (-not $RunnerKnown.ContainsKey($key)) {
+            $kind = 0
+            if (Test-Contains $info.FullName $RunnerMark) {
+                $kind = 1
+                foreach ($m in $PadMarks) { if (Test-Contains $info.FullName $m) { $kind = 2; break } }
+            }
+            $RunnerKnown[$key] = $kind
+        }
+        return $RunnerKnown[$key]
+    } catch { return 0 }
+}
+
+# The runners' programs of a folder: those in its "bin", then those in the folder itself (the launchers only
+# when no runner is there).
+function Get-Runners([string]$Dir) {
     $list = @()
+    $others = @()
     if (-not $Dir) { return $list }
-    if (Test-Path -LiteralPath (Join-Path $Dir 'bin\larp.exe') -PathType Leaf) { $list += (Join-Path $Dir 'mods') }
-    if (Test-Path -LiteralPath (Join-Path $Dir 'bin\vodka.exe') -PathType Leaf) { $list += (Join-Path $Dir 'bin\mods') }
-    if (Test-Path -LiteralPath (Join-Path $Dir 'vodka.exe') -PathType Leaf) {
-        $beside = Join-Path $Dir 'mods'
-        if ($list -notcontains $beside) { $list += $beside }
+    foreach ($d in @((Join-Path $Dir 'bin'), $Dir)) {
+        if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
+        foreach ($exe in @(Get-ChildItem -LiteralPath $d -Filter '*.exe' -File -ErrorAction SilentlyContinue)) {
+            $kind = Test-Runner $exe.FullName
+            if ($kind -eq 2) { $list += $exe.FullName } elseif ($kind -eq 1) { $others += $exe.FullName }
+        }
+    }
+    if ($list.Count -eq 0) { return $others }
+    return $list
+}
+
+# The mods folder of a program in $ExeDir: where the mod already is (both places if it is in both), else the
+# folder that is there (the one beside the program first), else the one beside the program, which every
+# runner of the family reads.
+function Get-ModsOf([string]$ExeDir) {
+    $beside = Join-Path $ExeDir 'mods'
+    $both = @($beside)
+    $above = $null
+    if ((Split-Path -Leaf $ExeDir) -ieq 'bin') { $above = Join-Path (Split-Path -Parent $ExeDir) 'mods'; $both += $above }
+    $with = @($both | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'manual6.dll') -PathType Leaf })
+    if ($with.Count -gt 0) { return $with }
+    if (Test-Path -LiteralPath $beside -PathType Container) { return @($beside) }
+    if ($above -and (Test-Path -LiteralPath $above -PathType Container)) { return @($above) }
+    return @($beside)
+}
+
+# The mods folders of the runners in a folder. -ByHand: the folder was given by the user, so one whose program
+# is not known as a runner still counts when it has a mods folder (any other runner).
+function Get-ModsDirs([string]$Dir, [switch]$ByHand) {
+    $list = @()
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return $list }
+    foreach ($exe in @(Get-Runners $Dir)) {
+        foreach ($m in @(Get-ModsOf (Split-Path -Parent $exe))) {
+            if ($list -notcontains $m) { $list += $m }
+        }
+    }
+    if ($list.Count -eq 0 -and $ByHand) {
+        foreach ($m in @((Join-Path $Dir 'bin\mods'), (Join-Path $Dir 'mods'))) {
+            if (Test-Path -LiteralPath $m -PathType Container) { $list += $m }
+        }
     }
     return $list
 }
 
 function Test-LarpDir([string]$Dir) {
-    return (@(Get-ModsDirs $Dir).Count -gt 0)
+    return (@(Get-ModsDirs $Dir -ByHand).Count -gt 0)
 }
 
+# The runners' names, as their programs are called.
 function Get-RunnerName([string]$Dir) {
-    $larp = Test-Path -LiteralPath (Join-Path $Dir 'bin\larp.exe') -PathType Leaf
-    $vodka = (Test-Path -LiteralPath (Join-Path $Dir 'bin\vodka.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $Dir 'vodka.exe') -PathType Leaf)
-    if ($larp -and $vodka) { return 'larp + VODKA' }
-    if ($vodka) { return 'VODKA' }
-    return 'larp'
+    $names = @(Get-Runners $Dir | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
+    if ($names.Count -eq 0) { return 'mods' }
+    return ($names -join ' + ')
 }
 
+# Runner folders under the usual places (four folders deep). Only programs in a "bin" folder or beside a
+# "mods" folder are looked into.
 function Find-LarpDirs {
     $found = New-Object System.Collections.Generic.List[string]
     $starts = @(
@@ -65,13 +148,12 @@ function Find-LarpDirs {
         'C:\Games', 'D:\Games'
     ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique
     foreach ($s in $starts) {
-        foreach ($name in @('larp.exe', 'vodka.exe')) {
-            foreach ($exe in @(Get-ChildItem -LiteralPath $s -Filter $name -Recurse -Depth 4 -File -ErrorAction SilentlyContinue)) {
-                $dir = $exe.Directory.FullName
-                if ($exe.Directory.Name -eq 'bin') { $dir = $exe.Directory.Parent.FullName } elseif ($name -eq 'larp.exe') { continue }
-                if ($dir -like '*\target\*' -or $dir -like '*Manual6-Custom-Backup*' -or $dir -like '*\backups\*') { continue }
-                if (-not $found.Contains($dir)) { $found.Add($dir) }
-            }
+        foreach ($exe in @(Get-ChildItem -LiteralPath $s -Filter '*.exe' -Recurse -Depth 4 -File -ErrorAction SilentlyContinue)) {
+            $inBin = $exe.Directory.Name -ieq 'bin'
+            if (-not $inBin -and -not (Test-Path -LiteralPath (Join-Path $exe.Directory.FullName 'mods') -PathType Container)) { continue }
+            $dir = if ($inBin) { $exe.Directory.Parent.FullName } else { $exe.Directory.FullName }
+            if ($dir -like '*\target\*' -or $dir -like '*Manual6-Custom-Backup*' -or $dir -like '*\backups\*' -or $found.Contains($dir)) { continue }
+            if ((Test-Runner $exe.FullName) -gt 0) { $found.Add($dir) }
         }
     }
     return $found
@@ -85,15 +167,11 @@ function Get-LarpVersion([string]$Dir) {
     return ''
 }
 
-function Test-Contains([string]$File, [string]$Text) {
-    $bytes = [System.IO.File]::ReadAllBytes($File)
-    $s = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
-    return $s.Contains($Text)
-}
-
 function Stop-IfRunning([string]$Dir) {
     $under = $Dir.TrimEnd('\') + '\'
-    $running = @(Get-Process -Name 'larp', 'vodka' -ErrorAction SilentlyContinue | Where-Object {
+    $names = @(Get-Runners $Dir | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
+    if ($names.Count -eq 0) { return }
+    $running = @(Get-Process -Name $names -ErrorAction SilentlyContinue | Where-Object {
         try { $_.Path -and $_.Path.StartsWith($under, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
     })
     if ($running.Count -gt 0) {
@@ -104,18 +182,22 @@ function Stop-IfRunning([string]$Dir) {
     }
 }
 
-# ---- Pick the Larp folder ---------------------------------------------------------------------------
+# ---- Pick the runner's folder ---------------------------------------------------------------------------
 Say ""
 Say "=== Manual 6 (gearbox, clutch, no forced brake, torque fixes, gear display) ===" Cyan
-if ($Uninstall) { Say "    Uninstall" Cyan } else { Say "    Install into the mods folder of larp or VODKA" Cyan }
+if ($Uninstall) { Say "    Uninstall" Cyan } else { Say "    Install into the mods folder of the game's runner" Cyan }
 Say ""
 
 if (-not $Uninstall -and -not (Test-Path -LiteralPath $Dll -PathType Leaf)) { throw "Missing $Dll" }
 
 if (-not (Test-LarpDir $LarpDir)) {
-    if ($LarpDir) { Say "  '$LarpDir' has no larp.exe or vodka.exe." Yellow }
+    if ($LarpDir) {
+        Say "  '$LarpDir' has no runner of the game and no mods folder." Yellow
+        # A folder was named and it is not one: nothing is installed anywhere else unasked.
+        if (-not $Interactive) { throw "not a runner's folder: $LarpDir" }
+    }
     $LarpDir = ""
-    Say "  Looking for your larp or VODKA folder..." Gray
+    Say "  Looking for your runner's folder..." Gray
     $dirs = @(Find-LarpDirs)
     if ($dirs.Count -eq 1 -and -not $Interactive) {
         $LarpDir = $dirs[0]
@@ -128,14 +210,13 @@ if (-not (Test-LarpDir $LarpDir)) {
         if ($pick -match '^\d+$' -and [int]$pick -ge 1 -and [int]$pick -le $dirs.Count) { $LarpDir = $dirs[[int]$pick - 1] }
     }
     while (-not (Test-LarpDir $LarpDir)) {
-        $LarpDir = (Read-Host "  Paste the folder (the one with bin\larp.exe, bin\vodka.exe or vodka.exe inside)").Trim('"', ' ')
+        $LarpDir = (Read-Host "  Paste the runner's folder (the one with its program, or with bin and a mods folder inside)").Trim('"', ' ')
         if (-not $LarpDir) { throw "No folder given" }
-        if (-not (Test-LarpDir $LarpDir)) { Say "  No larp.exe or vodka.exe there." Yellow }
+        if (-not (Test-LarpDir $LarpDir)) { Say "  No runner of the game and no mods folder there." Yellow }
     }
 }
 $LarpDir = (Resolve-Path -LiteralPath $LarpDir).Path
-$Exe = Join-Path $LarpDir 'bin\larp.exe'
-$ModsDirs = @(Get-ModsDirs $LarpDir)
+$ModsDirs = @(Get-ModsDirs $LarpDir -ByHand)
 Say "  Folder: $LarpDir   ($(Get-RunnerName $LarpDir) $(Get-LarpVersion $LarpDir))" Green
 Stop-IfRunning $LarpDir
 
@@ -151,23 +232,25 @@ if ($Uninstall) {
     exit 0
 }
 
-# ---- A larp.exe with Manual 6 built in goes back to the original ---------------------------------------
-if ((Test-Path -LiteralPath $Exe -PathType Leaf) -and (Test-Contains $Exe $BuiltInMarker)) {
-    Say "  Your larp.exe has an older Manual 6 built in: putting the original larp.exe back..." Yellow
+# ---- A runner with Manual 6 built in goes back to the original ------------------------------------------
+foreach ($Exe in @(Get-Runners $LarpDir)) {
+    if (-not (Test-Contains $Exe $BuiltInMarker)) { continue }
+    $name = Split-Path -Leaf $Exe
+    Say "  Your $name has an older Manual 6 built in: putting the original $name back..." Yellow
     $version = Get-LarpVersion $LarpDir
-    $originals = @(Get-ChildItem -LiteralPath (Join-Path $LarpDir 'backups') -Filter 'larp.exe' -Recurse -File -ErrorAction SilentlyContinue |
+    $originals = @(Get-ChildItem -LiteralPath (Join-Path $LarpDir 'backups') -Filter $name -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { -not (Test-Contains $_.FullName $BuiltInMarker) -and (-not $version -or (Test-Contains $_.FullName $version)) } |
         Sort-Object LastWriteTime -Descending)
     if ($originals.Count -eq 0) {
-        Say "  [!] No original larp.exe ($version) found in Larp\backups." Red
-        Say "      Put the original larp.exe of your larp release in Larp\bin (from its zip), then run this again." Yellow
+        Say "  [!] No original $name ($version) found in the folder's backups." Red
+        Say "      Put the original $name of your runner's release beside the old one (from its zip), then run this again." Yellow
         exit 1
     }
     $keep = Join-Path $LarpDir 'backups\manual6-builtin-exe'
     New-Item -ItemType Directory -Path $keep -Force | Out-Null
-    Copy-Item -LiteralPath $Exe -Destination (Join-Path $keep 'larp.exe') -Force
+    Copy-Item -LiteralPath $Exe -Destination (Join-Path $keep $name) -Force
     Copy-Item -LiteralPath $originals[0].FullName -Destination $Exe -Force
-    Say "  Original larp.exe back (from $($originals[0].Directory.Name)); the old one kept in backups\manual6-builtin-exe." Gray
+    Say "  Original $name back (from $($originals[0].Directory.Name)); the old one kept in backups\manual6-builtin-exe." Gray
 }
 
 # ---- Copy the mod ---------------------------------------------------------------------------------------

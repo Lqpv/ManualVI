@@ -306,7 +306,8 @@ namespace ManualVI
             try { return !string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "data", "ttdb", "vehicles", Files[0])); } catch { return false; }
         }
 
-        // The game's folder: the one the user picked here, else the runner's own note of it (game-dir.txt).
+        // The game's folder: the one the user picked here, else the runner's own note of it (game-dir.txt, or
+        // a line of one of its settings files that names the game's folder, whatever the runner).
         public static string GameDir(string runner)
         {
             var tries = new List<string> { Path.Combine(Dir, "game.txt") };
@@ -326,7 +327,7 @@ namespace ManualVI
                 }
                 catch { }
             }
-            return null;
+            return Runners.GameDir(runner, IsGame);
         }
 
         // Keeps a folder the user picked, if it is the game's (the folder itself, or the one above its exe).
