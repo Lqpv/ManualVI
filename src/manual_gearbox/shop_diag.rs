@@ -480,6 +480,16 @@ pub(crate) fn main_turn() {
         }
         return;
     }
+    if let Some(rest) = text.trim().strip_prefix("anycar") {
+        super::free::set_any_car(rest.trim() != "0");
+        tracing::info!(on = rest.trim() != "0", "shop diag: any car switched");
+        return;
+    }
+    if let Some(rest) = text.trim().strip_prefix("gfree") {
+        super::free::set_on(rest.trim() != "0");
+        tracing::info!(on = rest.trim() != "0", "shop diag: free garage switched");
+        return;
+    }
     if let Some(rest) = text.trim().strip_prefix("free") {
         super::susp::test::FREE.store(rest.trim().parse().unwrap_or(1), std::sync::atomic::Ordering::Relaxed);
         return;

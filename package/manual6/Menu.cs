@@ -152,6 +152,8 @@ namespace Manual6
                 case "slideaid": return L("مساعد التفحيط للخلف", "Reverse slide assist");
                 case "garage": return L("قائمة تعديل الكراج", "Garage tuning menu");
                 case "kits": return L("كل تعديلات الكراج", "All garage options");
+                case "free": return L("تعديلات الكراج مجانية", "Free garage");
+                case "anycar": return L("أي سيارة تدخل الكراج", "Any vehicle in garages");
                 case "height": return L("ارتفاع السيارة", "Ride height");
                 case "wheelpos": return L("مكان الكفرات", "Wheel position");
                 case "gauge": return L("العداد ولوحة الأداء", "Gauge and performance");
@@ -183,7 +185,7 @@ namespace Manual6
             switch (row)
             {
                 case "drive": case "manual": case "quickshift": case "tc": case "launch": case "slideaid": return L("القيادة", "DRIVING");
-                case "garage": case "kits": case "height": case "wheelpos": return L("الكراج", "GARAGE");
+                case "garage": case "kits": case "free": case "anycar": case "height": case "wheelpos": return L("الكراج", "GARAGE");
                 case "gauge": case "menu": case "menulang": return L("الإعدادات", "SETTINGS");
                 case "show": case "style": case "theme": case "size": case "opacity": case "units": return L("العداد", "GAUGE");
                 case "perfshow": case "perfpower": case "perfreset": return L("لوحة الأداء", "PERFORMANCE PANEL");
@@ -218,6 +220,8 @@ namespace Manual6
                     }
                     return L("اللعبة ما جهزت للحين. اركب سيارة وجرّب.", "The game is not ready yet. Get in a car and try.");
                 case "kits": return L("مفتوحة: كل ستايلات التعديل والدرفت في أي كراج. مقفلة: مثل اللعبة الأصلية. يمشي من فتحة الكراج الجاية.", "Unlocked: every tuning style and the drift setup in any garage. Locked: as the game has it. From the next time a garage opens.");
+                case "free": return L("شغّال: كل تعديل في الكراج ينكتب عليه «مجاني» وما ينخصم من فلوسك شي. طافي: أسعار اللعبة.", "On: every garage item reads FREE and nothing is taken from your money. Off: the game's prices.");
+                case "anycar": return L("شغّال: الكراج يقبل أي سيارة، حتى سيارات الشرطة والجيش. طافي: مثل اللعبة الأصلية.", "On: garages take any vehicle, police and army ones too. Off: as in the game.");
                 case "height": return L("شغّال: خانة Suspensions في الكراج والارتفاع اللي ثبّته. طافي: تختفي الخانة والسيارة ترجع لارتفاعها الأصلي.", "On: the garage's Suspensions row and the heights you set. Off: the row is gone and cars are back at their own height.");
                 case "wheelpos": return L("شغّال: خانات Wheel Position و Camber و Wheel Spacing في الكراج واللي ثبّته فيها. طافي: تختفي الخانات والكفرات ترجع لمكانها وميلانها الأصلي.", "On: the garage's Wheel Position, Camber and Wheel Spacing rows and what you set in them. Off: the rows are gone and wheels are back in their own place and tilt.");
                 case "gauge": return L("شكل العداد ولونه ومكانه، ولوحة الأداء.", "The gauge's style, colour and place, and the performance panel.");
@@ -243,7 +247,7 @@ namespace Manual6
 
         static bool IsToggle(string row)
         {
-            return row == "manual" || row == "quickshift" || row == "slideaid" || row == "kits" || row == "height" || row == "wheelpos" || row == "show" || row == "perfshow" || row == "perfpower" || row == "garagear";
+            return row == "manual" || row == "quickshift" || row == "slideaid" || row == "kits" || row == "free" || row == "anycar" || row == "height" || row == "wheelpos" || row == "show" || row == "perfshow" || row == "perfpower" || row == "garagear";
         }
 
         static bool IsPage(string row) { return row == "gauge" || row == "menu"; }
@@ -494,6 +498,24 @@ namespace Manual6
                             g.DrawLine(pen, 6.4f, 6.6f, 6.4f, 9);
                             g.DrawLine(pen, 13.6f, 6.6f, 13.6f, 9);
                         }
+                        break;
+                    case "free":
+                        // A price tag with nothing on it.
+                        using (var p = new GraphicsPath())
+                        {
+                            p.AddPolygon(new[] { new PointF(3, 10), new PointF(9.5f, 3.5f), new PointF(16.5f, 3.5f), new PointF(16.5f, 10.5f), new PointF(10, 17) });
+                            g.DrawPath(pen, p);
+                        }
+                        g.FillEllipse(b, 12.4f, 5.6f, 2.4f, 2.4f);
+                        if (!on) g.DrawLine(pen, 6.6f, 9.4f, 10.6f, 13.4f);
+                        break;
+                    case "anycar":
+                        // A car's side under a beacon.
+                        g.DrawLine(pen, 2.5f, 14, 17.5f, 14);
+                        g.DrawLine(pen, 5, 14, 6.8f, 9.4f); g.DrawLine(pen, 6.8f, 9.4f, 13.2f, 9.4f); g.DrawLine(pen, 13.2f, 9.4f, 15, 14);
+                        g.FillEllipse(b, 4.6f, 14, 3.2f, 3.2f); g.FillEllipse(b, 12.2f, 14, 3.2f, 3.2f);
+                        g.FillRectangle(b, 8.6f, 6.6f, 2.8f, 2.8f);
+                        if (on) { g.DrawLine(pen, 10, 2.6f, 10, 4.4f); g.DrawLine(pen, 6.4f, 4, 7.6f, 5.2f); g.DrawLine(pen, 13.6f, 4, 12.4f, 5.2f); }
                         break;
                     case "height":
                         // A car's side over the road, an arrow up and down beside it.
@@ -763,6 +785,7 @@ namespace Manual6
                 var name = new RectangleF(nameX, 19, nameW, 28);
                 using (var f = Fnt(21, true)) Say(g, "ManualVI", f, Color.White, name, Ar ? StringAlignment.Far : StringAlignment.Near);
                 string crumb = page == "gauge" ? L("المنيو  ‹  العداد ولوحة الأداء", "Menu  ›  Gauge and performance") : page == "menu" ? L("المنيو  ‹  إعدادات المنيو", "Menu  ›  Menu settings") : L("المنيو الرئيسي", "Main menu");
+                crumb += "  ·  By Lqpv";
                 using (var f = Fnt(12, false)) Say(g, crumb, f, A(150, Color.White), new RectangleF(nameX, 45, nameW, 18), Ar ? StringAlignment.Far : StringAlignment.Near);
                 // The gearbox now, as a small tag.
                 bool manual = Get("manual") == "1";

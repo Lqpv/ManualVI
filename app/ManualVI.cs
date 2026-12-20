@@ -57,8 +57,8 @@ namespace ManualVI
                 new[] { "قائمة الكراج بأي مكان", "تفتح قائمة تعديل السيارة وأنت في أي مكان، بدون ما تروح الكراج." },
                 new[] { "كل خيارات الكراجات", "أي كراج يعرض لسيارتك خيارات كل الأنواع، مو بس نوعه." },
                 new[] { "وزنية الدرفت لكل السيارات", "Drift Setup تطلع في Wheel Kit لكل سيارة فيها هالخانة، مو بس 13 سيارة." },
-                new[] { "بدون فرامل إجبارية", "إذا السيارة تنزلق لورا وأنت دايس بنزين ما تفرمل لحالها." },
-                new[] { "العزم بعد اللفة", "الكلتش يزحلق بدل ما ينقطع العزم، والمكينة ما تطيح للسلانسيه." },
+                new[] { "كراج مجاني ولأي سيارة", "خيار يخلي كل التعديلات مجانية، والكراج يقبل حتى سيارات الشرطة والجيش." },
+                new[] { "تفحيط بدون قطع", "ما تفرمل لحالها وأنت راجع لورا، والعزم ما ينقطع بعد اللفة." },
                 new[] { "إكس بوكس وبلايستيشن", "يد إكس بوكس و DualSense و DualShock 4، سلك أو بلوتوث." },
             } },
             { "en", new[] {
@@ -74,8 +74,8 @@ namespace ManualVI
                 new[] { "Garage menu anywhere", "Opens the game's tuning menu wherever you are, no drive to the garage." },
                 new[] { "Every garage's options", "Any garage lists the options of every style for your car." },
                 new[] { "Drift Setup on all cars", "In Wheel Kit for every car that has that slot, not just 13 cars." },
-                new[] { "No forced brake", "Rolling backwards with the throttle held does not brake by itself." },
-                new[] { "Torque after a spin", "The clutch slips instead of the torque being cut." },
+                new[] { "Free garage, any vehicle", "A switch makes every item free, and garages take police and army vehicles too." },
+                new[] { "Slides without cuts", "No brake by itself rolling backwards, and no torque cut after a spin." },
                 new[] { "Xbox and PlayStation", "Xbox pads, DualSense and DualShock 4, USB or Bluetooth." },
             } },
         };
@@ -230,7 +230,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.21.0";
+        public const string AppVersion = "2.0.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -572,8 +572,8 @@ namespace ManualVI
             using (var b = new SolidBrush(A(214, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B))) g.FillRectangle(b, 0, 572, W, 28);
             using (var pen = new Pen(Theme.Line, 1f)) g.DrawLine(pen, 0, 572, W, 572);
             Txt(g, (larpDir == "" ? "mods" : RunnerName(larpDir)) + ": " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
-            var gr = M(700, 572, 240, 28);
-            Txt(g, "ManualVI v" + AppVersion + "  ·  GitHub", F(12, false), Hov("github") ? Color.White : A(150, 255, 255, 255), gr, 2, false, true);
+            var gr = M(640, 572, 300, 28);
+            Txt(g, "ManualVI v" + AppVersion + "  ·  By Lqpv  ·  GitHub", F(12, false), Hov("github") ? Color.White : A(150, 255, 255, 255), gr, 2, false, true);
             AddHot("github", gr, () => { Process.Start("https://github.com/" + Repo + "/releases"); });
         }
 

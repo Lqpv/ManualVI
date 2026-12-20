@@ -48,6 +48,10 @@ enum Row {
     SlideAid,
     /// Every style's options and the drift setup in any garage (menu.ini `kits=0`: the game's own lists).
     Kits,
+    /// Nothing to pay in a garage (menu.ini `free=1`; off unless asked).
+    Free,
+    /// Garages take any vehicle, police and army ones too (menu.ini `anycar=0`: only those the game lets in).
+    AnyCar,
     /// The garage's ride height row and the heights set (menu.ini `height=0`: off, the cars' own heights).
     Height,
     /// The garage's wheel position row and the positions set (menu.ini `wheelpos=0`: off, the cars' own).
@@ -82,7 +86,7 @@ enum Row {
     MenuY,
 }
 
-const MAIN: [Row; 13] = [
+const MAIN: [Row; 15] = [
     Row::Drive,
     Row::Manual,
     Row::QuickShift,
@@ -91,6 +95,8 @@ const MAIN: [Row; 13] = [
     Row::SlideAid,
     Row::Garage,
     Row::Kits,
+    Row::Free,
+    Row::AnyCar,
     Row::Height,
     Row::WheelPos,
     Row::Gauge,
@@ -255,6 +261,8 @@ impl Menu {
         manual_gearbox::set_quick_shift(m.quick_shift());
         manual_gearbox::set_slide_aid(m.slide_aid());
         manual_gearbox::kits::set_on(m.kits());
+        manual_gearbox::free::set_on(m.free());
+        manual_gearbox::free::set_any_car(m.any_car());
         manual_gearbox::susp::set_on(m.height(), m.wheel_pos());
         manual_gearbox::arabic::set_on(m.garage_ar());
         manual_gearbox::susp::apply_language();
@@ -279,6 +287,16 @@ impl Menu {
     /// The backward slide's helpers on (on unless menu.ini says `slide=0`).
     fn slide_aid(&self) -> bool {
         self.look.get("slide") != Some("0")
+    }
+
+    /// Nothing to pay in a garage (off unless menu.ini says `free=1`).
+    fn free(&self) -> bool {
+        self.look.get("free") == Some("1")
+    }
+
+    /// Garages take any vehicle (on unless menu.ini says `anycar=0`).
+    fn any_car(&self) -> bool {
+        self.look.get("anycar") != Some("0")
     }
 
     /// Every garage option open (on unless menu.ini says `kits=0`).
@@ -399,6 +417,22 @@ impl Menu {
                 self.look_dirty = true;
                 manual_gearbox::kits::set_on(on);
                 tracing::info!(on, "manual6: every garage option open (menu)");
+                return;
+            }
+            Row::Free => {
+                let on = !self.free();
+                self.look.set("free", if on { "1" } else { "0" });
+                self.look_dirty = true;
+                manual_gearbox::free::set_on(on);
+                tracing::info!(on, "manual6: nothing to pay in a garage (menu)");
+                return;
+            }
+            Row::AnyCar => {
+                let on = !self.any_car();
+                self.look.set("anycar", if on { "1" } else { "0" });
+                self.look_dirty = true;
+                manual_gearbox::free::set_any_car(on);
+                tracing::info!(on, "manual6: garages take any vehicle (menu)");
                 return;
             }
             Row::Height | Row::WheelPos => {
@@ -538,7 +572,7 @@ impl Menu {
     fn write_state(&self) {
         let (wanted, own) = (drive::WANTED.load(Relaxed), drive::OWN.load(Relaxed));
         let text = format!(
-            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\nquickshift={}\r\ntc={}\r\nlaunch={}\r\nslide={}\r\nkits={}\r\nheight={}\r\nwheelpos={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\ngarage={}\r\ngaragear={}\r\n",
+            "open={}\r\npage={}\r\nsel={}\r\nrows={}\r\ndrive={}\r\ncar={}\r\nmanual={}\r\nquickshift={}\r\ntc={}\r\nlaunch={}\r\nslide={}\r\nkits={}\r\nfree={}\r\nanycar={}\r\nheight={}\r\nwheelpos={}\r\nplace={}\r\nlang={}\r\nmenuplace={}\r\nmenusize={}\r\nmenudx={}\r\nmenudy={}\r\ngarage={}\r\ngaragear={}\r\n",
             u8::from(self.open),
             format!("{:?}", self.page).to_lowercase(),
             self.sel,
@@ -552,6 +586,8 @@ impl Menu {
             self.launch(),
             u8::from(self.slide_aid()),
             u8::from(self.kits()),
+            u8::from(self.free()),
+            u8::from(self.any_car()),
             u8::from(self.height()),
             u8::from(self.wheel_pos()),
             self.gauge.place().map_or("custom", |i| PLACES[i]),
@@ -721,6 +757,8 @@ pub fn start() {
             manual_gearbox::shop::install();
             // Every style's options in any garage, and the drift setup.
             manual_gearbox::kits::install();
+            // Nothing to pay in a garage (when its switch is on).
+            manual_gearbox::free::install();
             // A livery of the user's over the car's own paint.
             manual_gearbox::livery::install();
             // Ride height from the garage's list.

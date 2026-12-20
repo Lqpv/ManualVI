@@ -59,6 +59,7 @@ pub(crate) mod launch;
 pub(crate) mod keys;
 pub(crate) mod shop;
 pub(crate) mod kits;
+pub(crate) mod free;
 pub(crate) mod susp;
 pub(crate) mod camber;
 pub(crate) mod livery;

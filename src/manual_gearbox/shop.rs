@@ -445,6 +445,7 @@ unsafe extern "C" fn on_native(regs: *mut Regs) {
     #[cfg(feature = "shop-diag")]
     super::shop_diag::native(handler, args, ret, argc, retc);
     super::susp::native_post(handler, args, ret, argc, retc);
+    super::free::native_post(handler, args, ret, argc, retc);
     super::stickers::native_post(handler, args, ret, argc, retc);
     // The script whose menu is up is running (it asks each frame whether it is to end).
     if handler == EXIT_ASKED && MENU_MACHINE.load(Relaxed) != 0 && u64::from(running().1) == MENU_TID.load(Relaxed) {
@@ -1069,7 +1070,7 @@ fn car_place() -> Option<[f32; 3]> {
 }
 
 /// The code offset of the running object's current call.
-fn code_at(obj: u64) -> u64 {
+pub(crate) fn code_at(obj: u64) -> u64 {
     let frame = peek::<u64>(obj + 0x48).unwrap_or(0);
     if frame == 0 { return 0; }
     peek::<u64>(frame).unwrap_or(0).wrapping_sub(peek::<u64>(frame + 8).unwrap_or(0))

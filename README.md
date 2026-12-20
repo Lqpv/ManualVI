@@ -78,6 +78,10 @@
 - **كل خيارات الكراجات**: اللعبة تعرض لسيارتك خيارات نوع الكراج اللي أنت فيه بس (شارع، سباق، عضلات، لورايدر،
   أوف رود وغيرها). مع المود أي كراج، ومعه القائمة اللي تفتحها من المنيو، يعرض لسيارتك خيارات كل الأنواع اللي
   تركب عليها. تشتغل على نسخة اللعبة 1.0.2.1 بس.
+- **تعديلات الكراج مجانية** (من المنيو، طافي من الأصل): كل تعديل في الكراج ينكتب عليه «مجاني» وتشتريه بدون ما ينخصم
+  من فلوسك شي. يشتغل في الكراج الحقيقي وفي قائمة الكراج اللي تفتحها من المنيو.
+- **أي سيارة تدخل الكراج** (من المنيو، شغّال من الأصل): الكراج يقبل السيارات اللي اللعبة ترفضها، مثل سيارات الشرطة
+  والجيش، وتعدّلها مثل أي سيارة. اللي ينعرض لكل سيارة هو اللي اللعبة مجهّزته لها.
 - **كل تعديلات الكراج: مفتوحة أو مقفلة** (من المنيو): خيار واحد يفتح كل خيارات الكراجات ووزنية الدرفت لكل السيارات
   (اللي تحت) أو يقفلها ويرجّع القوائم مثل اللعبة الأصلية. يمشي من فتحة الكراج الجاية، وخانة ارتفاع السيارة تبقى في
   الحالتين.
@@ -233,6 +237,10 @@ Works with XInput pads, with DualSense / DualShock 4 pads the runner reads itsel
 - **Every garage's options**: the game lists for your car only the options of the style of the garage you are in
   (street, race, muscle, lowrider, off-road and so on). With the mod any garage, and the menu opened from the
   in-game menu, lists the options of every style that fits your car. Game build 1.0.2.1 only.
+- **Free garage** (in the menu, off by default): every garage item reads "FREE" and is bought with nothing taken
+  from your money. Works in a real garage and in the garage menu opened from the mod's menu.
+- **Any vehicle in garages** (in the menu, on by default): garages take the vehicles the game turns away, such as
+  police and army ones, and tune them like any car. What each vehicle is offered is what the game has for it.
 - **All garage options: unlocked or locked** (in the menu): one switch opens every garage's options and the Drift
   Setup on all cars (below), or locks them, and the lists are as the game has them. From the next time a garage
   opens; the ride height's row stays either way.
