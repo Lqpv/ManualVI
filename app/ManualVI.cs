@@ -80,10 +80,38 @@ namespace ManualVI
             } },
         };
 
+        // What Czft does, for its page (the other app of the same author).
+        public static readonly Dictionary<string, string[][]> Czft = new Dictionary<string, string[][]>
+        {
+            { "ar", new[] {
+                new[] { "أي موتر يصير سيارة في اللعبة", "اسحب ملف الموتر (glb أو obj أو سيارة قراند 5) ويركب مكان سيارة من اللعبة." },
+                new[] { "بدون برامج ثانية", "ما يحتاج بلندر ولا أي برنامج: اسحب، اختر، حوّل." },
+                new[] { "فحص قبل التحويل", "يقول لك أي سيارة من اللعبة أنسب لمقاس موترك قبل لا تحوّل." },
+                new[] { "معاينة 3D", "تشوف الموتر مركّب وتدوّره بالماوس قبل التحويل." },
+                new[] { "صور سيارات قراند 5", "الداخلية والعدادات والشعارات تطلع بصورها الأصلية." },
+                new[] { "صدمات وأبواب صح", "البدي ينعفس مثل سيارات اللعبة، والأبواب تفتح من مكانها." },
+                new[] { "تركيب بضغطة", "«حوّل وركّب» يحط الموتر في اللعبة، بدون ما يلمس ملفاتها." },
+                new[] { "سياراتي المركّبة", "صفحة تشوف فيها كل موتر ركّبته وتحذفه بضغطة." },
+                new[] { "يشتغل مع أي لانشر", "يتعرف على لانشرك من نفسه ويحدّث نفسه." },
+            } },
+            { "en", new[] {
+                new[] { "Any model becomes a game car", "Drop a model (glb, obj or a GTA V car) and it takes the place of one of the game's cars." },
+                new[] { "No other programs", "No Blender, nothing else: drop, pick, convert." },
+                new[] { "A check before converting", "Tells you which game car fits your model's size best." },
+                new[] { "3D preview", "See the car fitted and turn it with the mouse before you convert." },
+                new[] { "GTA V cars' pictures", "Interior, gauges and badges come out with their own pictures." },
+                new[] { "Crashes and doors done right", "The body dents like the game's cars, and doors open about their own edge." },
+                new[] { "One-press install", "\"Convert and install\" puts the car in the game without touching its files." },
+                new[] { "My installed cars", "A page listing every car you installed, removed with one press." },
+                new[] { "Works with any runner", "Finds your runner by itself and updates itself." },
+            } },
+        };
+
         public static readonly Dictionary<string, Dictionary<string, string>> All = new Dictionary<string, Dictionary<string, string>>
         {
             { "ar", new Dictionary<string, string> {
-                { "Tab0", "الرئيسية" }, { "Tab1", "المميزات" }, { "Tab2", "الأزرار" }, { "Tab3", "العداد" }, { "Tab4", "ملصقاتي" }, { "Tab5", "تلبيساتي" },
+                { "Tab0", "الرئيسية" }, { "Tab1", "المميزات" }, { "Tab2", "الأزرار" }, { "Tab3", "العداد" }, { "Tab6", "Czft" }, { "CzftSub", "برنامج ثاني من نفس صاحب المود: يحوّل أي موتر إلى سيارة في اللعبة. مجاني." }, { "CzftGet", "نزّل Czft" }, { "CzftNote", "الزر يفتح صفحة التحميل الرسمية: github.com/Lqpv/Czft" },
+                { "Tab4", "ملصقاتي" }, { "Tab5", "تلبيساتي" },
                 { "StkFront", "الزجاج الأمامي" }, { "StkRear", "الزجاج الخلفي (لين 6)" }, { "StkAdd", "أضف ملصق" },
                 { "StkHow", "اضغط على خانة وحط صورة أو اكتب نص (عربي أو إنجليزي)، أو اسحب صورة من ملفاتك وحطها على الخانة." },
                 { "StkWhere", "في اللعبة: الكراج ← Cosmetics ← Decals ← Front Window Custom أو Rear Window Custom" },
@@ -136,6 +164,7 @@ namespace ManualVI
                 { "ReadyLatest", "عندك آخر نسخة من المود. شغّل اللعبة واستمتع." },
             } },
             { "en", new Dictionary<string, string> {
+                { "Tab6", "Czft" }, { "CzftSub", "Another app by the mod's author: turns any car model into a car in the game. Free." }, { "CzftGet", "Get Czft" }, { "CzftNote", "The button opens the official download page: github.com/Lqpv/Czft" },
                 { "Tab0", "Home" }, { "Tab1", "Features" }, { "Tab2", "Controls" }, { "Tab3", "Gauge" }, { "Tab4", "Stickers" }, { "Tab5", "Liveries" },
                 { "StkFront", "Windscreen" }, { "StkRear", "Rear window (up to 6)" }, { "StkAdd", "Add a sticker" },
                 { "StkHow", "Click a slot to put a picture or type a text (any language), or drag a picture from your files onto a slot." },
@@ -201,7 +230,7 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "1.20.0";
+        public const string AppVersion = "1.21.0";
         const string Repo = "Lqpv/ManualVI";
         const float W = 960, H = 600;
 
@@ -407,6 +436,7 @@ namespace ManualVI
             else if (page == "controls") DrawControls(g);
             else if (page == "stickers") DrawStickers(g);
             else if (page == "liveries") DrawLiveries(g);
+            else if (page == "czft") DrawCzft(g);
             else DrawGauge(g);
             DrawTopBar(g);
             DrawFooter(g);
@@ -494,19 +524,19 @@ namespace ManualVI
             var track = M(186, 11, 470, 38);
             Fill(g, track, 19, A(120, Theme.Panel.R, Theme.Panel.G, Theme.Panel.B));
             Border(g, track, 19, A(20, 255, 255, 255));
-            string[] pages = { "home", "features", "controls", "gauge", "stickers", "liveries" };
+            string[] pages = { "home", "features", "controls", "gauge", "stickers", "liveries", "czft" };
             for (int i = 0; i < pages.Length; i++)
             {
                 string id = "tab" + i, pg = pages[i];
-                var r = M(190 + i * 77, 15, 77, 30);
+                var r = M(190 + i * 66, 15, 66, 30);
                 if (page == pg)
                 {
                     Fill(g, r, 15, A(255, 52, 47, 78));
                     Border(g, r, 15, A(40, 255, 255, 255));
-                    SunFill(g, new RectangleF(r.X + 24, r.Bottom - 4.5f, r.Width - 48, 3), 1.5f);
+                    SunFill(g, new RectangleF(r.X + 20, r.Bottom - 4.5f, r.Width - 40, 3), 1.5f);
                 }
                 else if (Hov(id)) Fill(g, r, 15, A(18, 255, 255, 255));
-                Txt(g, T("Tab" + i), F(13.5f, page == pg), page == pg ? Color.White : Hov(id) ? Theme.Text : Theme.Muted, r, 1);
+                Txt(g, T("Tab" + i), F(13f, page == pg), page == pg ? Color.White : Hov(id) ? Theme.Text : Theme.Muted, r, 1);
                 AddHot(id, r, () => { page = pg; });
             }
 
@@ -1037,6 +1067,30 @@ namespace ManualVI
                 Txt(g, list[i][0], F(15, true), Color.White, M(x + 26, y + 8, 244, 24));
                 Txt(g, list[i][1], F(12.5f, false), A(185, 255, 255, 255), M(x + 26, y + 33, 244, 38), 0, true);
             }
+        }
+
+        // The page about Czft, the other app of the same author: what it does and where to get it.
+        void DrawCzft(Graphics g)
+        {
+            Txt(g, "Czft", HF(32), Color.White, M(48, 84, 300, 46), 0, false, true);
+            Txt(g, T("CzftSub"), F(14, false), Theme.Muted, M(48, 130, 640, 26));
+            var get = M(732, 92, 180, 46);
+            SunFill(g, get, 12, Hov("getczft"));
+            Txt(g, T("CzftGet"), F(17, true), Theme.OnAccent, get, 1);
+            AddHot("getczft", get, () => { try { Process.Start("https://github.com/Lqpv/Czft/releases/latest"); } catch { } });
+            var list = Strings.Czft[lang];
+            for (int i = 0; i < list.Length; i++)
+            {
+                float x = 48 + (i % 3) * 292, y = 172 + (i / 3) * 122;
+                var r = M(x, y, 280, 110);
+                Sheet(g, r, 14);
+                using (var p = Round(M(x + 12, y + 16, 4, 78), 2))
+                using (var b = new LinearGradientBrush(M(x + 12, y + 16, 4, 78), Theme.Accent, Theme.Accent2, 90f))
+                    g.FillPath(b, p);
+                Txt(g, list[i][0], F(15.5f, true), Color.White, M(x + 28, y + 12, 240, 28));
+                Txt(g, list[i][1], F(13, false), A(185, 255, 255, 255), M(x + 28, y + 46, 240, 56), 0, true);
+            }
+            Txt(g, T("CzftNote"), F(12, false), Theme.Faint, M(48, 540, 864, 24), 1);
         }
 
         void DrawControls(Graphics g)
