@@ -439,6 +439,35 @@ unsafe extern "C" fn on_native_pre(regs: *mut Regs) {
     }
 }
 
+/// The game's own word on the player sitting in a vehicle: its scripts ask it several times a second.
+const PLAYER_PED: u32 = 0x450_4480;
+const IN_ANY_VEHICLE: u32 = 0x4BF_5E90;
+static PED: AtomicU64 = AtomicU64::new(0);
+/// The last answer (1 no, 2 yes) and when.
+static SEAT: AtomicU64 = AtomicU64::new(0);
+static SEAT_AT: AtomicU64 = AtomicU64::new(0);
+
+fn seat_post(handler: u32, args: u64, ret: u64) {
+    if ret == 0 { return; }
+    if handler == PLAYER_PED {
+        if let Some(p) = peek::<u64>(ret).filter(|p| *p != 0) { PED.store(p, Relaxed); }
+    } else if handler == IN_ANY_VEHICLE && args != 0 {
+        let ped = PED.load(Relaxed);
+        if ped != 0 && peek::<u64>(args) == Some(ped) {
+            if let Some(v) = peek::<u64>(ret) {
+                SEAT.store(if v as u32 != 0 { 2 } else { 1 }, Relaxed);
+                SEAT_AT.store(super::ms(), Relaxed);
+            }
+        }
+    }
+}
+
+/// Whether the player sits in a vehicle, by the game's scripts; `None` when they have not said lately.
+pub fn seated() -> Option<bool> {
+    if super::ms().saturating_sub(SEAT_AT.load(Relaxed)) > 2000 { return None; }
+    match SEAT.load(Relaxed) { 2 => Some(true), 1 => Some(false), _ => None }
+}
+
 /// After a native call.
 unsafe extern "C" fn on_native(regs: *mut Regs) {
     let (handler, args, ret, argc, retc) = native_slots(regs);
@@ -447,10 +476,12 @@ unsafe extern "C" fn on_native(regs: *mut Regs) {
     super::susp::native_post(handler, args, ret, argc, retc);
     super::free::native_post(handler, args, ret, argc, retc);
     super::stickers::native_post(handler, args, ret, argc, retc);
+    super::livery::native_post(handler, ret, retc);
     // The script whose menu is up is running (it asks each frame whether it is to end).
     if handler == EXIT_ASKED && MENU_MACHINE.load(Relaxed) != 0 && u64::from(running().1) == MENU_TID.load(Relaxed) {
         MENU_ALIVE.store(super::ms(), Relaxed);
     }
+    seat_post(handler, args, ret);
     far_native(handler, args, ret, argc, retc);
     inject_post(handler, args, ret, argc, retc);
     anchor_post(handler, args, argc, ret, retc);

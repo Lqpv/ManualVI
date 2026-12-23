@@ -101,9 +101,8 @@ static STRIP: Shape = Shape {
 
 /// BC7 2048x2048, 10 mips, in 64 KB tiles: a car's livery sheet ([`super::livery`]). The block order in a
 /// tile, from the lowest address bit: x0 y0 x1 y1 y2 x2 y3 x3 y4 x4 y5 x5 (found on the game's own sheets,
-/// which decode cleanly with it, the six small mips in the first tile too). Kept with its test for the cars
-/// whose own picture is BC7, which the liveries do not cover yet.
-#[cfg(test)]
+/// which decode cleanly with it, the six small mips in the first tile too): the livery picture of the cars
+/// whose own picture is BC7.
 pub(crate) static SHEET: Shape = Shape {
     w: 2048,
     h: 2048,

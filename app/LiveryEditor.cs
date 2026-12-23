@@ -132,7 +132,7 @@ namespace ManualVI
         CarScene scene;
         CarPane pane;
         Surface shown;                              // the sheet as both views show it
-        bool stale = true, wornStale, loading, mainIs3D = true, dragOnCar, turning, offCar, movedFar;
+        bool stale = true, wornStale, loading, mainIs3D = true, dragOnCar, turning, panning, offCar, movedFar;
         double lastX, lastY, downX, downY;
         string noModelText = "";
         readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 15 };
@@ -141,7 +141,10 @@ namespace ManualVI
         readonly Panel noModel, strip, strip2;
         readonly UiPanel side;
         readonly UiButton tab3D, tabSheet, gameButton, undoButton, redoButton, colourButton, fontButton, exportButton, planButton, fileButton;
-        readonly UiButton[] views = new UiButton[5];
+        readonly UiButton[] views = new UiButton[7];
+        // Under the 3D view when it is the large one: the ways to look at the car, and a line of help.
+        Panel foot;
+        Label footHint;
         readonly UiCheck guideBox, gridBox, flipBox, boldBox, outlineBox, advBox;
         readonly TextBox textBox;
         readonly ListBox layersBox;
@@ -226,13 +229,24 @@ namespace ManualVI
             undoButton.Click += (s, e) => Undo();
             redoButton = Chip(strip, L("تقديم  ↷", "Redo  ↷"));
             redoButton.Click += (s, e) => Redo();
-            string[] names = { L("يسار", "Left"), L("يمين", "Right"), L("قدام", "Front"), L("ورا", "Rear"), L("فوق", "Top") };
-            double[][] aims = { new[] { 270.0, 9 }, new[] { 90.0, 9 }, new[] { 0.0, 9 }, new[] { 180.0, 9 }, new[] { 180.0, 80 } };
-            for (int i = 0; i < 5; i++)
+            foot = new Panel { BackColor = Back, Visible = false };
+            Controls.Add(foot);
+            footHint = new Label { BackColor = Back, ForeColor = Color.FromArgb(150, 146, 172), Font = F(11.5f, false), TextAlign = ContentAlignment.MiddleCenter, RightToLeft = ar ? RightToLeft.Yes : RightToLeft.No,
+                Text = L("اسحب العنصر لتحريكه · العجلة فوقه تكبّره · الزر اليسار يلف · الزر اليمين يحرّك · العجلة تقرّب · ضغطتين على مكان تنقل العنصر له",
+                         "Drag an item to move it · the wheel over it sizes it · left button turns · right button moves · the wheel zooms · a double click brings the chosen item there") };
+            foot.Controls.Add(footHint);
+            string[] names = { L("زاوية", "Angle"), L("يسار", "Left"), L("يمين", "Right"), L("قدام", "Front"), L("ورا", "Rear"), L("فوق", "Top"), L("وسّط", "Centre") };
+            double[][] aims = { new[] { ar ? 322.0 : 38.0, 16 }, new[] { 270.0, 9 }, new[] { 90.0, 9 }, new[] { 0.0, 9 }, new[] { 180.0, 9 }, new[] { 180.0, 80 }, null };
+            for (int i = 0; i < views.Length; i++)
             {
                 double[] aim = aims[i];
                 views[i] = Chip(strip, names[i]);
-                views[i].Click += (s, e) => { if (scene == null) return; scene.Yaw = aim[0]; scene.Pitch = aim[1]; scene.Zoom = 1; scene.Aim(); };
+                views[i].Click += (s, e) =>
+                {
+                    if (scene == null) return;
+                    if (aim != null) { scene.Yaw = aim[0]; scene.Pitch = aim[1]; }
+                    scene.Zoom = 1; scene.PanX = scene.PanY = 0; scene.Aim();
+                };
             }
             advBox = new UiCheck { Text = L("خيارات متقدمة", "Advanced"), BackColor = Back, Font = F(12.5f, false), Mirrored = ar };
             advBox.CheckedChanged += (s, e) => { if (!advBox.Checked) mainIs3D = scene != null; Place(); };
@@ -374,7 +388,19 @@ namespace ManualVI
             foreach (Control c in side.Controls) if (c is Label) c.RightToLeft = ar ? RightToLeft.Yes : RightToLeft.No;
 
             LoadGuide();
-            if (!LoadDesign() && File.Exists(Liveries.PngOf(car)))
+            if (car.Model != null && File.Exists(Liveries.PngOf(car)) && !File.Exists(Liveries.OwnMarkOf(car)))
+            {
+                // A Czft car's livery saved on the game's sheet, before its own sheet came: carried over as the background.
+                try
+                {
+                    string why;
+                    CarMesh old = CarMesh.Load(car, game, out why);
+                    if (old != null && old.Laid)
+                        using (var was = Read(Liveries.PngOf(car), S)) SetBase(CarPlan.ToGame(old, was, S, false, true), "file");
+                }
+                catch { }
+            }
+            else if (!LoadDesign() && File.Exists(Liveries.PngOf(car)))
             {
                 // A livery saved before designs were kept: its picture is the background.
                 try { SetBase(Read(Liveries.PngOf(car), S), "file"); } catch { }
@@ -500,7 +526,20 @@ namespace ManualVI
             Action<Control, int> put = (c, cw) => { c.SetBounds(ar ? sw2 - cx - Z(cw) : cx, cy, Z(cw), ch); cx += Z(cw) + Z(6); };
             put(undoButton, 86); put(redoButton, 86);
             cx += Z(14);
-            foreach (var v in views) { v.Visible = scene != null; put(v, 58); }
+            // The ways to look at the car: under the 3D view while it is the large one, else in the strip.
+            bool under = mainIs3D && scene != null;
+            Panel home = under ? foot : strip;
+            foreach (var v in views) { if (v.Parent != home) home.Controls.Add(v); v.Visible = scene != null; if (!under) put(v, 58); }
+            foot.Visible = under;
+            int fh = under ? Z(64) : 0;
+            if (under)
+            {
+                foot.SetBounds(main.X, main.Bottom - fh, main.Width, fh);
+                int fx = 0;
+                foreach (var v in views) { if (v == views[6]) fx += Z(10); v.SetBounds(ar ? main.Width - fx - Z(58) : fx, Z(8), Z(58), Z(26)); fx += Z(62); }
+                footHint.SetBounds(0, Z(38), main.Width, Z(24));
+                main.Height -= fh;
+            }
             advBox.SetBounds(ar ? 0 : sw2 - Z(ar ? 124 : 96), cy + Z(3), Z(ar ? 124 : 96), Z(24));
             cx = 0;
             put(tab3D, 96); put(tabSheet, ar ? 112 : 92);
@@ -526,7 +565,7 @@ namespace ManualVI
                 // The car keeps clear of the small sheet: it is drawn in the rest of the pane, when that is wide enough.
                 double room = !adv ? 0 : main.Width > Z(900) ? (n + Z(10)) * (main.Width > Z(1050) ? 1.0 : 0.6) / dpi : 0;
                 double clear = adv ? (n + Z(10)) / dpi : 0;
-                if (scene != null) { scene.Inset(ar ? 0 : room, ar ? room : 0, ar ? 0 : clear, ar ? clear : 0); scene.ShowHint(true); }
+                if (scene != null) { scene.Inset(ar ? 0 : room, ar ? room : 0, ar ? 0 : clear, ar ? clear : 0); scene.ShowHint(false); }
             }
             else
             {
@@ -601,7 +640,7 @@ namespace ManualVI
         void LoadModel()
         {
             if (loading || scene != null) return;
-            if (game == null) { NoModel(L("المعاينة 3D تحتاج ملفات اللعبة. اضغط «مجلد اللعبة» واختر المجلد اللي فيه game_scarlett_master.exe.", "The 3D view needs the game's files. Press \"Game folder\" and pick the folder with game_scarlett_master.exe."), true); return; }
+            if (game == null && car.Model == null) { NoModel(L("المعاينة 3D تحتاج ملفات اللعبة. اضغط «مجلد اللعبة» واختر المجلد اللي فيه game_scarlett_master.exe.", "The 3D view needs the game's files. Press \"Game folder\" and pick the folder with game_scarlett_master.exe."), true); return; }
             loading = true;
             string from = game;
             ThreadPool.QueueUserWorkItem(o =>
@@ -637,6 +676,8 @@ namespace ManualVI
                 scene.Yaw = ar ? 322 : 38;
                 pane = new CarPane(scene) { BackColor = Theme.Bg };
                 pane.Pressed = PaneDown; pane.Moved = PaneMove; pane.Released = PaneUp; pane.Wheeled = PaneWheel;
+                scene.SetTitle(car.Shown, ar);
+                scene.PaintPicked = (r, g, b) => { Mark(null); baseColour = Color.FromArgb(r, g, b); SetBase(null, "colour"); };
                 scene.SetHint(L("اسحب العنصر لتحريكه · العجلة فوقه تكبّره · اسحب السيارة لتدويرها · دبل كلك على مكان ينقل العنصر المحدد له",
                                 "Drag an item to move it · the wheel over it sizes it · drag the car to turn it · a double click brings the chosen item there"), ar);
                 Controls.Add(pane);
@@ -714,9 +755,9 @@ namespace ManualVI
         void PaneDown(double x, double y, bool left, int clicks)
         {
             if (ActiveControl == textBox) ActiveControl = null;
-            dragOnCar = turning = offCar = movedFar = false;
+            dragOnCar = turning = panning = offCar = movedFar = false;
             lastX = downX = x; lastY = downY = y;
-            if (!left) { turning = true; return; }
+            if (!left) { panning = true; return; }
             var hit = scene.PickSteady(x, y, pane.ViewWidth, pane.ViewHeight);
             if (hit != null)
             {
@@ -730,7 +771,12 @@ namespace ManualVI
                     return;
                 }
             }
-            else offCar = scene.Pick(x, y, pane.ViewWidth, pane.ViewHeight) == null;
+            else
+            {
+                offCar = scene.Pick(x, y, pane.ViewWidth, pane.ViewHeight) == null;
+                // (Two clicks beside the car bring it back to the middle.)
+                if (offCar && clicks >= 2) { scene.Zoom = 1; scene.PanX = scene.PanY = 0; scene.Aim(); return; }
+            }
             turning = true;
         }
 
@@ -750,6 +796,13 @@ namespace ManualVI
                 Sync();
                 Touch();
             }
+            else if (panning)
+            {
+                double k = scene.MetresAPixel(pane.ViewWidth);
+                scene.PanX -= (x - lastX) * k; scene.PanY += (y - lastY) * k;
+                scene.Aim();
+                lastX = x; lastY = y;
+            }
             else if (turning)
             {
                 scene.Yaw += (x - lastX) * 0.45;
@@ -763,7 +816,7 @@ namespace ManualVI
         {
             // A plain click beside the car lets go of the chosen item.
             if (turning && offCar && !movedFar && sel != null) Select(null);
-            dragOnCar = turning = offCar = false;
+            dragOnCar = turning = panning = offCar = false;
         }
 
         void PaneWheel(double x, double y, int delta)
@@ -963,8 +1016,9 @@ namespace ManualVI
         void LoadGuide()
         {
             if (guide != null) guide.Dispose();
-            guide = Liveries.Stock(car, game);
-            guideBox.Visible = guide != null;
+            // (A car of Czft's has no picture of its own: the game car's would only mislead. Its plan is the guide.)
+            guide = car.Model != null ? null : Liveries.Stock(car, game);
+            guideBox.Visible = guide != null || car.Model != null;
             canvas.Invalidate();
         }
 
@@ -1710,7 +1764,11 @@ namespace ManualVI
             {
                 using (var sf = Compose())
                 {
-                    err = Liveries.Save(car, sf.Bmp, gamePaint);
+                    // (A model of Czft's is drawn on a sheet of its own shape: the game gets it carried over to its own.)
+                    string why;
+                    CarMesh own = car.Model == null ? null : mesh ?? CarMesh.Load(car, game, out why);
+                    using (var worn = own != null && own.Laid ? CarPlan.ToGame(own, sf.Bmp, S, !gamePaint) : null)
+                        err = Liveries.Save(car, sf.Bmp, gamePaint, worn);
                     if (err == null) { KeepPicture(sf.Bmp); SaveDesign(); }
                 }
             }
@@ -1916,10 +1974,10 @@ namespace ManualVI
         void Fill()
         {
             string q = search.Text.Trim().Replace(" ", "");
-            shown = Liveries.Cars.Where(c => q.Length == 0 || c.Name.Replace("_", "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+            shown = Liveries.Cars.Where(c => q.Length == 0 || (c.Title ?? c.Name).Replace("_", "").Replace(" ", "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
             list.BeginUpdate();
             list.Items.Clear();
-            foreach (var c in shown) list.Items.Add(c.Shown);
+            foreach (var c in shown) list.Items.Add(c.Donor != null ? c.Shown + "   ·  Czft" : c.Shown);
             list.EndUpdate();
             if (shown.Count > 0) list.SelectedIndex = 0;
         }

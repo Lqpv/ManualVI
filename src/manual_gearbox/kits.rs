@@ -106,7 +106,8 @@ unsafe extern "C" fn listed(_rax: u64, slot: *mut u64) {
     }
     if asked == super::livery::CATEGORY {
         // The car's liveries: whether the user's own is among them (its name in the garage).
-        super::livery::listed(&listed_keys(out).unwrap_or_default());
+        let keys = listed_keys(out).unwrap_or_default();
+        super::livery::listed(&keys);
     }
     // The ride height's three entries: the whole list of their own category (which no car has), and
     // among the wheel kits when the garage first looks through the car's kit.

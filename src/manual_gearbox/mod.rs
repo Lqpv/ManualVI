@@ -426,7 +426,7 @@ pub fn set_reading_sink(f: fn(Reading)) {
 }
 
 fn in_vehicle() -> Option<bool> {
-    IN_VEHICLE.get().and_then(|f| f())
+    IN_VEHICLE.get().and_then(|f| f()).or_else(shop::seated)
 }
 
 /// The clutch is held (manual, driving).
@@ -1237,8 +1237,8 @@ fn hud_line() -> String {
     let refused = ms().saturating_sub(REFUSED_AT.load(Relaxed)) < 600 && REFUSED_AT.load(Relaxed) != 0;
     format!(
         "{} {} {} {:.3} {} {} {} {} {} {:.0} {} {:.2} {} {}",
-        // Paused: hidden (the display fades it out as on foot).
-        u8::from(in_car() && !paused()),
+        // Paused, or in a garage's tuning menu: hidden (the display fades it out as on foot).
+        u8::from(in_car() && !paused() && !shop::menu_up()),
         u8::from(MANUAL.load(Relaxed)),
         gear,
         f32::from_bits(SHOWN_REVS.load(Relaxed)),
@@ -1598,10 +1598,11 @@ pub fn set_stick(x: f32) {
 /// The display's "in a car": the found car seen in the last 1.5 s (it drops out for a moment now and
 /// then), and the pad reaching its controls.
 fn in_car() -> bool {
-    in_vehicle() != Some(false)
+    let game = in_vehicle();
+    game != Some(false)
         && PLAYER.load(Relaxed) != 0
         && ms().saturating_sub(PLAYER_SEEN.load(Relaxed)) < 1500
-        && (!CONTROLS_HOOKED.load(Relaxed) || SEATED.load(Relaxed))
+        && (game == Some(true) || !CONTROLS_HOOKED.load(Relaxed) || SEATED.load(Relaxed))
 }
 
 /// One step of the found car's controls against the pad.

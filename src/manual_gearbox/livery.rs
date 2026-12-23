@@ -27,7 +27,8 @@
 //! ([`patch`]). The picture's own colours are spread under its clear pixels first, so that its small mips
 //! do not darken the stickers' edges.
 
-use super::stickers::{build, text_object, PICTURE};
+use super::peek;
+use super::stickers::{build, text_object, PICTURE, SHEET};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -71,6 +72,9 @@ static PIECES: Mutex<Vec<Piece>> = Mutex::new(Vec::new());
 /// The mods (each car's bad-paint livery) that have a picture of the user's.
 static MODS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static CARS: Mutex<Vec<Car>> = Mutex::new(Vec::new());
+/// A car added beside the game's cars has its livery item under a name of its own, which the garage cannot
+/// show (its shop item belongs to the game car's): (the car's own item, the game car's item).
+static PAIRS: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
 static LIST: Mutex<[Option<(u64, SystemTime)>; 2]> = Mutex::new([None; 2]);
 static LOOKS: Mutex<Vec<Look>> = Mutex::new(Vec::new());
 /// Whether the looks are pointed at their masks (a test build can be told not to).
@@ -133,6 +137,7 @@ pub(crate) fn refresh() {
     let mut pieces = Vec::new();
     let mut mods = Vec::new();
     let mut looks = Vec::new();
+    let mut pairs = Vec::new();
     for name in names {
         let path = dir.join(format!("{name}.rgba"));
         let Some(at) = stamp(&path) else { continue };
@@ -160,7 +165,9 @@ pub(crate) fn refresh() {
                 } else {
                     None
                 };
-                let tex: &'static [u8] = Box::leak(build(&PICTURE, &rgba).into_boxed_slice());
+                // (A car whose own picture is the larger kind has a piece of that kind's largest size.)
+                let large = lines.iter().any(|w| w[0] == name && hex(w[4]) == Some(0x40_0000));
+                let tex: &'static [u8] = Box::leak(build(if large { &SHEET } else { &PICTURE }, &rgba).into_boxed_slice());
                 cars.retain(|c| c.name != name);
                 cars.push(Car { name: name.to_string(), stamp: at, masked: look.is_some(), tex, mask });
                 tracing::info!(car = name, mask = mask.is_some(), "liveries: picture ready");
@@ -178,6 +185,12 @@ pub(crate) fn refresh() {
             if !mods.contains(&(key as u32)) {
                 mods.push(key as u32);
             }
+        }
+        // (The car's lines under two names: its own first, then its game car's.)
+        let mut own: Vec<u32> = lines.iter().filter(|w| w[0] == name).filter_map(|w| hex(w[1])).map(|k| k as u32).collect();
+        own.dedup();
+        if own.len() == 2 {
+            pairs.push((own[0], own[1]));
         }
         let (Some(mask), Some((key, stock, lent))) = (mask, look) else { continue };
         let before = pieces.len();
@@ -202,6 +215,9 @@ pub(crate) fn refresh() {
     }
     if let Ok(mut m) = MODS.lock() {
         *m = mods;
+    }
+    if let Ok(mut p) = PAIRS.lock() {
+        *p = pairs;
     }
     if let Ok(mut l) = LOOKS.lock() {
         *l = looks;
@@ -413,8 +429,50 @@ pub(crate) fn piece(offset: u64, compressed: u32, size: u32) -> Option<(&'static
 /// The liveries the garage found for the car in it: whether one is the user's.
 pub(crate) fn listed(keys: &[u32]) {
     let ours = MODS.lock().ok().and_then(|m| keys.iter().copied().find(|k| m.contains(k))).unwrap_or(0);
+    let pair = PAIRS.lock().ok().and_then(|p| p.iter().copied().find(|(own, _)| keys.contains(own)));
+    if let Ok(mut g) = IN_GARAGE.lock() {
+        *g = pair;
+    }
     if CURRENT.swap(ours, Relaxed) != ours {
         tracing::info!(livery = format_args!("{ours:08x}"), "liveries: the car in the garage");
+    }
+}
+
+/// The native that gives the items a row of the garage's menu may show: `(row)` -> (item keys, count).
+const MEMBERS: u32 = 0x4A8_4790;
+/// The added car in the garage: (its own livery item, its game car's).
+static IN_GARAGE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+/// After a native call of the garage's script. The menu shows only the items its row names, and an added
+/// car's own livery item is not one of them: while that car is in the garage its item stands in the row's
+/// list where its game car's item is, and any other time the game car's item is back.
+pub(crate) fn native_post(handler: u32, ret: u64, retc: u32) {
+    if handler != MEMBERS || ret == 0 || retc < 2 {
+        return;
+    }
+    let (Some(at), Some(count)) = (peek::<u64>(ret), peek::<u32>(ret + 8)) else { return };
+    if count == 0 || count > 0x2000 || !super::pointer_ok(at) || peek::<u32>(at + 4 * u64::from(count - 1)).is_none() {
+        return;
+    }
+    let Ok(pairs) = PAIRS.lock() else { return };
+    if pairs.is_empty() {
+        return;
+    }
+    let here = IN_GARAGE.lock().ok().and_then(|g| *g);
+    for i in 0..u64::from(count) {
+        let Some(key) = peek::<u32>(at + 4 * i) else { return };
+        let to = match here {
+            Some((own, game)) if key == game || key == own => own,
+            _ => match pairs.iter().find(|p| p.0 == key) {
+                Some(p) => p.1,
+                None => continue,
+            },
+        };
+        if to != key {
+            // SAFETY: an element of the row's own list, inside its count; a key for a key.
+            unsafe { ((at + 4 * i) as *mut u32).write_unaligned(to) };
+            tracing::info!(was = format_args!("{key:08x}"), now = format_args!("{to:08x}"), "liveries: the row's list is set for the car in the garage");
+        }
     }
 }
 

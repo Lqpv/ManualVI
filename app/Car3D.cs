@@ -28,6 +28,22 @@ namespace ManualVI
     {
         public readonly Grid Root = new Grid();
         readonly Viewport3D view = new Viewport3D();
+        // The floor, drawn behind the car in a view of its own: lit evenly, whatever lights the car.
+        readonly Viewport3D stage = new Viewport3D();
+        readonly TextBlock title = new TextBlock();
+        readonly StackPanel dots = new StackPanel();
+        // A paint picked from the dots over the view (red, green, blue).
+        public Action<byte, byte, byte> PaintPicked;
+        // The view moved aside, in metres across and up.
+        public double PanX, PanY;
+
+        // The car's name over the view, at the side reading starts from; the paints at the other.
+        public void SetTitle(string text, bool rightToLeft)
+        {
+            title.Text = text ?? "";
+            title.HorizontalAlignment = rightToLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            dots.HorizontalAlignment = rightToLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        }
         readonly TextBlock hint = new TextBlock();
 
         // A line of help at the view's foot.
@@ -44,6 +60,7 @@ namespace ManualVI
         public void Inset(double left, double right, double hintLeft, double hintRight)
         {
             view.Margin = new Thickness(left, 0, right, 0);
+            stage.Margin = view.Margin;
             hint.Margin = new Thickness(hintLeft + 14, 0, hintRight + 14, 10);
         }
 
@@ -61,19 +78,53 @@ namespace ManualVI
 
         public double Yaw = 215, Pitch = 16, Zoom = 1;
 
-        public CarScene(CarMesh mesh)
+        static readonly byte[][] Paints = { new byte[] { 206, 210, 218 }, new byte[] { 244, 244, 240 }, new byte[] { 30, 31, 36 }, new byte[] { 176, 38, 44 },
+            new byte[] { 34, 78, 160 }, new byte[] { 226, 120, 34 }, new byte[] { 52, 110, 74 } };
+
+        // staged: with the floor, the name and the paints (the editor's view); without, the car alone on its shadow.
+        public CarScene(CarMesh mesh, bool staged = true)
         {
             this.mesh = mesh;
             centre = new Point3D((mesh.Lo[0] + mesh.Hi[0]) / 2, (mesh.Lo[1] + mesh.Hi[1]) / 2, (mesh.Lo[2] + mesh.Hi[2]) / 2);
             double dx = mesh.Hi[0] - mesh.Lo[0], dy = mesh.Hi[1] - mesh.Lo[1], dz = mesh.Hi[2] - mesh.Lo[2];
             size = Math.Sqrt(dx * dx + dy * dy + dz * dz);
 
-            var back = new LinearGradientBrush(Color.FromRgb(46, 42, 66), Color.FromRgb(12, 11, 20), 90);
+            var back = new LinearGradientBrush(Color.FromRgb(30, 32, 46), Color.FromRgb(18, 19, 27), 90);
             back.Freeze();
             Root.Background = back;
+            if (staged) Root.Children.Add(stage);
             Root.Children.Add(view);
             Root.Children.Add(hint);
             Root.ClipToBounds = true;
+            stage.Camera = camera;
+            stage.IsHitTestVisible = false;
+            if (staged)
+            {
+                title.IsHitTestVisible = false;
+                title.Foreground = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
+                title.FontFamily = new FontFamily("Segoe UI");
+                title.FontSize = 15; title.FontWeight = FontWeights.SemiBold;
+                title.VerticalAlignment = VerticalAlignment.Top;
+                title.Margin = new Thickness(14, 10, 14, 0);
+                Root.Children.Add(title);
+                dots.Orientation = Orientation.Horizontal;
+                dots.FlowDirection = FlowDirection.LeftToRight;
+                dots.VerticalAlignment = VerticalAlignment.Top;
+                dots.Margin = new Thickness(14, 12, 8, 0);
+                foreach (var c in Paints)
+                {
+                    byte[] rgb = c;
+                    var dot = new System.Windows.Shapes.Ellipse { Width = 20, Height = 20, Margin = new Thickness(0, 0, 6, 0), Cursor = Cursors.Hand,
+                        Fill = new SolidColorBrush(Color.FromRgb(rgb[0], rgb[1], rgb[2])), Stroke = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)), StrokeThickness = 1 };
+                    dot.MouseDown += (s, e) => { e.Handled = true; if (PaintPicked != null) PaintPicked(rgb[0], rgb[1], rgb[2]); };
+                    dot.MouseUp += (s, e) => { e.Handled = true; };
+                    dots.Children.Add(dot);
+                }
+                Root.Children.Add(dots);
+                // Round corners, with a thin line around.
+                Root.Children.Add(new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), IsHitTestVisible = false });
+                Root.SizeChanged += (s, e) => { Root.Clip = new RectangleGeometry(new Rect(0, 0, Root.ActualWidth, Root.ActualHeight), 10, 10); };
+            }
             hint.IsHitTestVisible = false;
             hint.Foreground = new SolidColorBrush(Color.FromArgb(200, 206, 202, 224));
             hint.FontFamily = new FontFamily("Segoe UI");
@@ -102,7 +153,8 @@ namespace ManualVI
 
             float ground = Ground();
             centre.Z = (ground + mesh.Hi[2]) / 2;
-            all.Children.Add(Shadow(ground));
+            if (staged) stage.Children.Add(new ModelVisual3D { Content = Floor(ground) });
+            else all.Children.Add(Shadow(ground));
             var paint = new MaterialGroup();
             paint.Children.Add(new DiffuseMaterial(skin));
             paint.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(120, 120, 120)), 70));
@@ -190,6 +242,50 @@ namespace ManualVI
             return radius;
         }
 
+        // The floor under the car: ruled every half metre, fading away with distance, darker under the car.
+        Model3DGroup Floor(float ground)
+        {
+            const int n = 1536;
+            double cx = centre.X, cy = centre.Y, hx = (mesh.Hi[0] - mesh.Lo[0]) / 2 + 0.3, hy = (mesh.Hi[1] - mesh.Lo[1]) / 2 + 0.3;
+            double reach = Math.Max(hx, hy) + 3.2, step = 2 * reach / n;
+            var px = new int[n * n];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    double px0 = (x + 0.5) * step - reach, py0 = (y + 0.5) * step - reach;
+                    double away = Math.Sqrt(px0 * px0 + py0 * py0) / reach;
+                    if (away >= 1) continue;
+                    double fade = away < 0.55 ? 1 : 1 - (away - 0.55) / 0.45; fade = fade * fade * (3 - 2 * fade);
+                    double gx = Math.Abs((px0 + cx) / 0.5 - Math.Round((px0 + cx) / 0.5)) * 0.5, gy = Math.Abs((py0 + cy) / 0.5 - Math.Round((py0 + cy) / 0.5)) * 0.5;
+                    double line = Math.Max(0, 1 - Math.Min(gx, gy) / 0.016);
+                    double ex = px0 / hx, ey = py0 / hy, under = Math.Sqrt(ex * ex + ey * ey);
+                    double shade = under < 1.25 ? 1 - 0.5 * Math.Min(1, (1.25 - under) / 0.55) : 1;
+                    // (Colours weighed by their cover, as the picture's kind wants.)
+                    int r = (int)((38 + 34 * line) * shade * fade), g = (int)((41 + 36 * line) * shade * fade), b = (int)((54 + 44 * line) * shade * fade);
+                    px[y * n + x] = (int)(255 * fade) << 24 | r << 16 | g << 8 | b;
+                }
+            var bmp = BitmapSource.Create(n, n, 96, 96, PixelFormats.Pbgra32, null, px, n * 4);
+            bmp.Freeze();
+            var brush = new ImageBrush(bmp) { Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+            double z = ground - 0.004;
+            var geo = new MeshGeometry3D();
+            geo.Positions = new Point3DCollection(new[] { new Point3D(cx - reach, cy - reach, z), new Point3D(cx + reach, cy - reach, z), new Point3D(cx + reach, cy + reach, z), new Point3D(cx - reach, cy + reach, z) });
+            geo.TextureCoordinates = new PointCollection(new[] { new Point(0, 0), new Point(1, 0), new Point(1, 1), new Point(0, 1) });
+            geo.TriangleIndices = new Int32Collection(new[] { 0, 1, 2, 0, 2, 3 });
+            var m = new DiffuseMaterial(brush);
+            var all = new Model3DGroup();
+            all.Children.Add(new AmbientLight(Colors.White));
+            all.Children.Add(new GeometryModel3D(geo, m) { BackMaterial = m });
+            return all;
+        }
+
+        // How much of the car a pixel of a view `w` wide shows at the car's distance, in metres.
+        public double MetresAPixel(double w)
+        {
+            return w <= 1 ? 0 : (eye - centre).Length * 2 * Math.Tan(camera.FieldOfView * Math.PI / 360) / w;
+        }
+
         GeometryModel3D Shadow(float ground)
         {
             double cx = centre.X, cy = centre.Y, hx = (mesh.Hi[0] - mesh.Lo[0]) * 0.95, hy = (mesh.Hi[1] - mesh.Lo[1]) * 0.72, z = ground - 0.004;
@@ -267,12 +363,14 @@ namespace ManualVI
             Zoom = Math.Max(0.35, Math.Min(2.6, Zoom));
             double y = Yaw * Math.PI / 180, p = Pitch * Math.PI / 180, dist = size * 1.62 / Zoom * Math.Max(1, 1.55 / Math.Max(0.3, Aspect)) * Math.Max(1, Aspect / 2.0);
             var from = new Vector3D(Math.Sin(y) * Math.Cos(p), Math.Cos(y) * Math.Cos(p), Math.Sin(p));
-            eye = centre + from * dist;
             eyeDir = -from;
             eyeRight = Vector3D.CrossProduct(eyeDir, new Vector3D(0, 0, 1));
             if (eyeRight.Length < 1e-6) eyeRight = new Vector3D(1, 0, 0);
             eyeRight.Normalize();
             eyeUp = Vector3D.CrossProduct(eyeRight, eyeDir);
+            double far = size * 0.9;
+            PanX = Math.Max(-far, Math.Min(far, PanX)); PanY = Math.Max(-far, Math.Min(far, PanY));
+            eye = centre + from * dist + eyeRight * PanX + eyeUp * PanY;
             camera.Position = eye;
             camera.LookDirection = eyeDir;
             camera.UpDirection = new Vector3D(0, 0, 1);
@@ -444,7 +542,7 @@ namespace ManualVI
         // A car wearing a sheet, as a picture: for the liveries page's cards.
         public static System.Drawing.Bitmap Picture(CarMesh mesh, IntPtr pixels, int side, int stride, int w, int h, double yaw, double pitch, double zoom)
         {
-            var scene = new CarScene(mesh);
+            var scene = new CarScene(mesh, false);
             scene.SetSheet(pixels, side, stride);
             scene.Root.Children.Remove(scene.hint);
             scene.Root.Background = Brushes.Transparent;

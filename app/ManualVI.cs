@@ -230,9 +230,14 @@ namespace ManualVI
 
     class App : Form
     {
-        public const string AppVersion = "2.0.0";
+        public const string AppVersion = "2.1.0";
         const string Repo = "Lqpv/ManualVI";
-        const float W = 960, H = 600;
+        // The window: the pages' own frame (960 wide, as they are laid out) and beside it the column of sections.
+        const float PW = 960, SideW = 208, W = PW + SideW + 12, H = 600;
+        // The frame the M() places are in: the whole window, or the pages' frame.
+        float mw = W, ox;
+        float PageX { get { return Rtl ? 0 : W - PW; } }
+        float SideX { get { return Rtl ? PW : 12; } }
 
         static readonly string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManualVI");
         static readonly string SettingsFile = Path.Combine(DataDir, "settings.txt");
@@ -373,7 +378,9 @@ namespace ManualVI
             using (var p = Round(r, rad)) using (var b = Theme.Sun(r, angle, hot)) g.FillPath(b, p);
         }
 
-        RectangleF M(float x, float y, float w, float h) { return new RectangleF(Rtl ? W - x - w : x, y, w, h); }
+        RectangleF M(float x, float y, float w, float h) { return new RectangleF(ox + (Rtl ? mw - x - w : x), y, w, h); }
+        // A place in the column of sections.
+        RectangleF N(float x, float y, float w, float h) { return new RectangleF(SideX + (Rtl ? SideW - x - w : x), y, w, h); }
 
         static GraphicsPath Round(RectangleF r, float rad)
         {
@@ -431,6 +438,10 @@ namespace ManualVI
             g.ScaleTransform(scale, scale);
             hots.Clear();
             DrawBackground(g);
+            mw = PW; ox = PageX;
+            var frame = new RectangleF(ox + 10, 70, PW - 20, 498);
+            Fill(g, frame, 16, A(page == "home" ? 40 : 96, Theme.Panel.R, Theme.Panel.G, Theme.Panel.B));
+            Border(g, frame, 16, A(26, 255, 255, 255));
             if (page == "home") DrawHome(g);
             else if (page == "features") DrawFeatures(g);
             else if (page == "controls") DrawControls(g);
@@ -438,6 +449,8 @@ namespace ManualVI
             else if (page == "liveries") DrawLiveries(g);
             else if (page == "czft") DrawCzft(g);
             else DrawGauge(g);
+            mw = W; ox = 0;
+            DrawNav(g);
             DrawTopBar(g);
             DrawFooter(g);
         }
@@ -485,7 +498,7 @@ namespace ManualVI
                 try { using (var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("shifter.png")) shifter = Image.FromStream(st); }
                 catch { return; }
             }
-            float size = 236, cx = Rtl ? 190 : 770, cy = 188;
+            float size = 236, cx = PageX + (Rtl ? 190 : 770), cy = 188;
             using (var glow = new GraphicsPath())
             {
                 glow.AddEllipse(cx - 175, cy - 175, 350, 350);
@@ -520,44 +533,24 @@ namespace ManualVI
             using (var kb = new SolidBrush(Theme.OnAccent)) g.FillEllipse(kb, logo.X + 21, logo.Y + 22, 6, 6);
             Txt(g, "ManualVI", Face(21, 2), Color.White, M(62, 10, 124, 40), 0, false, true);
 
-            // The pages: one rounded track, the open page lifted out of it over a line of the sunset.
-            var track = M(186, 11, 470, 38);
-            Fill(g, track, 19, A(120, Theme.Panel.R, Theme.Panel.G, Theme.Panel.B));
-            Border(g, track, 19, A(20, 255, 255, 255));
-            string[] pages = { "home", "features", "controls", "gauge", "stickers", "liveries", "czft" };
-            for (int i = 0; i < pages.Length; i++)
-            {
-                string id = "tab" + i, pg = pages[i];
-                var r = M(190 + i * 66, 15, 66, 30);
-                if (page == pg)
-                {
-                    Fill(g, r, 15, A(255, 52, 47, 78));
-                    Border(g, r, 15, A(40, 255, 255, 255));
-                    SunFill(g, new RectangleF(r.X + 20, r.Bottom - 4.5f, r.Width - 40, 3), 1.5f);
-                }
-                else if (Hov(id)) Fill(g, r, 15, A(18, 255, 255, 255));
-                Txt(g, T("Tab" + i), F(13f, page == pg), page == pg ? Color.White : Hov(id) ? Theme.Text : Theme.Muted, r, 1);
-                AddHot(id, r, () => { page = pg; });
-            }
-
             Color dot; string pill;
             Pill(out dot, out pill);
-            var pr = M(662, 15, 136, 30);
+            var pr = M(W - 298, 15, 136, 30);
             Sheet(g, pr, 15);
             using (var b = new SolidBrush(dot)) g.FillEllipse(b, Rtl ? pr.Right - 22 : pr.X + 14, pr.Y + 11, 8, 8);
             Txt(g, pill, F(13, true), Color.White, new RectangleF(pr.X + (Rtl ? 8 : 28), pr.Y, pr.Width - 36, pr.Height), 0);
 
-            var lr = M(806, 15, 64, 30);
+            var lr = M(W - 154, 15, 64, 30);
             Sheet(g, lr, 15, Hov("lang"));
             Txt(g, T("Lang"), F(13, false), Color.White, lr, 1);
             AddHot("lang", lr, () => { lang = Rtl ? "en" : "ar"; SaveSettings(); });
 
-            var mr = M(878, 13, 34, 34);
+            var mr = M(W - 82, 13, 34, 34);
             if (Hov("min")) Fill(g, mr, 8, A(30, 255, 255, 255));
             using (var pen = new Pen(A(220, 255, 255, 255), 1.4f)) g.DrawLine(pen, mr.X + 11, mr.Y + 17, mr.X + 23, mr.Y + 17);
             AddHot("min", mr, () => { WindowState = FormWindowState.Minimized; });
 
-            var cr = M(916, 13, 34, 34);
+            var cr = M(W - 44, 13, 34, 34);
             if (Hov("close")) Fill(g, cr, 8, Color.FromArgb(196, 43, 28));
             using (var pen = new Pen(A(230, 255, 255, 255), 1.4f))
             {
@@ -567,12 +560,75 @@ namespace ManualVI
             AddHot("close", cr, Close);
         }
 
+        // The column of sections, as in an editor: the pages by number with a word on each one's state, and under
+        // them what to do next.
+        static readonly string[] Pages = { "home", "features", "controls", "gauge", "stickers", "liveries", "czft" };
+        string navStickers = "", navLiveries = "";
+        long navAt = -100000;
+
+        string NavState(int i)
+        {
+            if (previewClock.ElapsedMilliseconds - navAt > 2000)
+            {
+                navAt = previewClock.ElapsedMilliseconds;
+                try { ScanCzft(); int n = Liveries.Mine().Count; navLiveries = n == 0 ? LV("ما في تلبيسات", "none yet") : string.Format(LV("{0} تلبيسة", "{0} saved"), n); } catch { navLiveries = ""; }
+                try
+                {
+                    int n = Manual6.Stickers.Files("front", Manual6.Stickers.Front).Count + Manual6.Stickers.Files("rear", Manual6.Stickers.Rear).Count;
+                    navStickers = n == 0 ? LV("ما في ملصقات", "none yet") : string.Format(LV("{0} ملصق", "{0} saved"), n);
+                }
+                catch { navStickers = ""; }
+            }
+            switch (Pages[i])
+            {
+                case "home": { string inst = InstalledVersion(); return inst == null ? LV("اختر مجلد اللانشر", "pick the runner folder") : inst == "" ? LV("المود غير مثبّت", "mod not installed") : "v" + inst; }
+                case "features": return LV("وش يسوي المود", "what the mod does");
+                case "controls": return LV("الكيبورد واليد", "keyboard and pad");
+                case "gauge": return LV("مكانه وحجمه وشكله", "place, size and look");
+                case "stickers": return navStickers;
+                case "liveries": return navLiveries;
+                default: return LV("ركّب أي موتر في اللعبة", "any car model in the game");
+            }
+        }
+
+        void DrawNav(Graphics g)
+        {
+            var card = N(0, 70, SideW, 498);
+            Fill(g, card, 16, A(236, 18, 16, 28));
+            Border(g, card, 16, A(30, 255, 255, 255));
+            for (int i = 0; i < Pages.Length; i++)
+            {
+                string id = "tab" + i, pg = Pages[i];
+                var r = N(8, 80 + i * 48, SideW - 16, 43);
+                bool on = page == pg;
+                if (on) SunFill(g, r, 10);
+                else if (Hov(id)) Fill(g, r, 10, A(28, 255, 255, 255));
+                var dot = N(10 + 6, 80 + i * 48 + 10.5f, 22, 22);
+                Fill(g, dot, 11, on ? A(70, 0, 0, 0) : A(40, 255, 255, 255));
+                Txt(g, (i + 1).ToString(), F(11.5f, true), on ? Theme.OnAccent : Color.White, dot, 1, false, true);
+                Txt(g, T("Tab" + i), F(14, on), on ? Theme.OnAccent : Color.White, N(46, 80 + i * 48 + 2, SideW - 60, 22));
+                Txt(g, NavState(i), F(10.5f, false), on ? A(220, Theme.OnAccent.R, Theme.OnAccent.G, Theme.OnAccent.B) : A(150, 255, 255, 255), N(46, 80 + i * 48 + 21, SideW - 60, 18), 0, false, pg == "home");
+                AddHot(id, r, () => { page = pg; });
+            }
+
+            // what to do next
+            string label; Action act;
+            MainAction(out label, out act);
+            Color pd; string pill;
+            Pill(out pd, out pill);
+            Txt(g, status != "" ? status : pill, F(11f, false), A(170, 255, 255, 255), N(10, 466, SideW - 20, 34), 1, true);
+            var br = N(8, 506, SideW - 16, 46);
+            if (busy) Fill(g, br, 10, A(255, 64, 62, 78)); else SunFill(g, br, 10, Hov("navmain"));
+            Txt(g, busy ? T("PillBusy") : label, F(16, true), busy ? A(200, 255, 255, 255) : Theme.OnAccent, br, 1);
+            if (!busy) AddHot("navmain", br, act);
+        }
+
         void DrawFooter(Graphics g)
         {
             using (var b = new SolidBrush(A(214, Theme.Bar.R, Theme.Bar.G, Theme.Bar.B))) g.FillRectangle(b, 0, 572, W, 28);
             using (var pen = new Pen(Theme.Line, 1f)) g.DrawLine(pen, 0, 572, W, 572);
             Txt(g, (larpDir == "" ? "mods" : RunnerName(larpDir)) + ": " + (larpDir == "" ? "-" : larpDir), F(12, false), A(150, 255, 255, 255), M(20, 572, 600, 28), 0, false, true);
-            var gr = M(640, 572, 300, 28);
+            var gr = M(W - 320, 572, 300, 28);
             Txt(g, "ManualVI v" + AppVersion + "  ·  By Lqpv  ·  GitHub", F(12, false), Hov("github") ? Color.White : A(150, 255, 255, 255), gr, 2, false, true);
             AddHot("github", gr, () => { Process.Start("https://github.com/" + Repo + "/releases"); });
         }
@@ -829,7 +885,7 @@ namespace ManualVI
             var info = M(48, 128, 864, 104);
             Sheet(g, info, 14);
             string[] steps = {
-                LV("اضغط «تلبيسة جديدة» واختر سيارتك.", "Press \"New livery\" and pick your car."),
+                LV("اضغط «تلبيسة جديدة» واختر سيارتك. السيارات اللي ركّبتها من Czft تطلع أول القائمة.", "Press \"New livery\" and pick your car. Cars you installed with Czft are first in the list."),
                 LV("صمّم على مجسم السيارة 3D: لفّها بالماوس، والصق صورك ونصوصك عليها مثل الملصقات، واحفظ.", "Design on the 3D car: turn it with the mouse, stick your pictures and texts on it, and save."),
                 LV("في القراج: تجميل ← إبداعات ويلي ← «My Livery» (تلبيستي). أي تغيير يبان بعد تشغيل اللعبة من جديد.", "In the garage: Cosmetics > Willie's Creations > \"My Livery\". A change shows after the game is started again.") };
             for (int i = 0; i < 3; i++)
@@ -845,6 +901,7 @@ namespace ManualVI
             Txt(g, LV("＋ تلبيسة جديدة", "+ New livery"), F(14.5f, true), Theme.OnAccent, nb, 1);
             AddHot("livnew", nb, NewLivery);
 
+            ScanCzft();
             var mine = Liveries.Mine();
             int pages = Math.Max(1, (mine.Count + 7) / 8);
             livPage = Math.Max(0, Math.Min(pages - 1, livPage));
@@ -887,6 +944,18 @@ namespace ManualVI
                     if (thumb != null) g.DrawImage(thumb, stage.X + (stage.Width - 74) / 2, stage.Y + 4, 74, 74);
                 }
                 Txt(g, car.Shown, FA(12.5f, true), Color.White, M(x + 12, y + 91, 84, 28), 0, false, true);
+                if (car.Donor != null)
+                {
+                    var tag = M(x + 12, y + 12, 44, 20);
+                    Fill(g, tag, 10, A(210, 20, 18, 30));
+                    Txt(g, "Czft", F(11f, true), Theme.Accent2, tag, 1, false, true);
+                }
+                if (!Liveries.Shows(car))
+                {
+                    var off = M(x + 62, y + 12, 134, 20);
+                    Fill(g, off, 10, A(210, 20, 18, 30));
+                    Txt(g, LV("مو اللي في اللعبة", "not the one in game"), F(10.5f, false), Color.FromArgb(255, 190, 70), off, 1);
+                }
                 var edit = M(x + 98, y + 93, 52, 24); var del = M(x + 153, y + 93, 49, 24);
                 if (Hov(id + ":edit")) SunFill(g, edit, 12); else Fill(g, edit, 12, Theme.Field);
                 Txt(g, LV("عدّلها", "Edit"), F(12f, Hov(id + ":edit")), Hov(id + ":edit") ? Theme.OnAccent : Color.White, edit, 1);
@@ -898,8 +967,17 @@ namespace ManualVI
             }
         }
 
+        long czftAt = -100000;
+        void ScanCzft()
+        {
+            if (previewClock.ElapsedMilliseconds - czftAt < 2000) return;
+            czftAt = previewClock.ElapsedMilliseconds;
+            try { Liveries.Scan(Runners.ModsDirs(larpDir, "carloader.dll", true)); } catch { }
+        }
+
         void NewLivery()
         {
+            czftAt = -100000; ScanCzft();
             LiveryCar car;
             using (var d = new LiveryPicker(Rtl))
             {

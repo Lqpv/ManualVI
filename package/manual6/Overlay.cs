@@ -185,9 +185,9 @@ namespace Manual6
             shown.Throttle += (target.Throttle - shown.Throttle) * k;
             if (target.Driving && target.Speed > 0) target.Trip += target.Speed * dt / 3600.0;
             shown.Trip = target.Trip;
-            // Shown while driving (unless turned off), and on the menu's gauge page, to see its changes.
+            // Shown while driving (unless turned off) with the menu shut, and on the menu's gauge page, to see its changes.
             bool gaugePage = menu != null && menu.GaugePage;
-            bool want = (target.Driving && set.Show) || gaugePage;
+            bool want = (target.Driving && set.Show && !menuOpen) || gaugePage;
             fade += ((want ? 1f : 0f) - fade) * (1 - (float)Math.Exp(-dt * 8));
             // The performance panel: with the gauge while driving (when it or its power row is on) unless the menu is
             // open over it, and on the performance rows of the menu's gauge page.
